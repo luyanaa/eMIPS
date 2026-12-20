@@ -11,7 +11,8 @@
 > **后续进展（2026-12-21 更新）**：
 > ① Timer 双时钟/阻塞赋值问题已修复：`rtl/ecp5/tisa/timer_controller.v` 改为单时钟 50 MHz + 5 周期 `tmr_tick` CE（10 MHz tick），全部时序逻辑改用非阻塞赋值；原 `TMRCLK` 端口保留但已无任何消费者。ECP5 noext 重新构建为 **11,975 LUT4 / 9,126 TRELLIS_FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` **78.51 MHz @ 50 MHz**（nextpnr 时序报告已无 TMRCLK 时钟域），Verilator `tdiv`/`techo` PASS。
 > ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 FABulous `eFPGA_top`（含 `eFPGA_inst` fabric 实例和 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
-> ③ `rtl/asic/fabulous/` 已从“只含顶层黑盒子集”扩展为完整 FABulous 2.3.1 工程（真实 `Fabric/eFPGA.v` + Tile RTL + 配置逻辑 + bitstream spec + `seq4_counter` 用户设计/测试平台）：`run_rtl_sim.sh` 已完成用户设计综合→bitstream 生成→`SelfWrite` 配置上传 RTL 仿真并 **PASS**（100 周期 golden 对比，连续两次运行产物逐字节一致）；顶层四 PDK 实验仍使用 `eFPGA_bb.v` 作为待硬化的 fabric 宏抽象。tile/fabric GDS 硬化与 eMIPS extension 集成仍待后续 pass。
+> ③ `rtl/asic/fabulous/` 已从“只含顶层黑盒子集”扩展为完整 FABulous 2.3.1 工程（真实 `Fabric/eFPGA.v` + Tile RTL + 配置逻辑 + bitstream spec + `seq4_counter` 用户设计/测试平台）：`run_rtl_sim.sh` 已完成用户设计综合→bitstream 生成→`SelfWrite` 配置上传 RTL 仿真并 **PASS**（100 周期 golden 对比，连续两次运行产物逐字节一致），并增加 `BlockRAM_1KB` 全字/字节掩码读写仿真 PASS；顶层四 PDK 实验仍使用 `eFPGA_bb.v` 作为 fabric 宏抽象。
+> ④ sky130A 物理硬化第一步完成：FABulous `gen_macro all_tile --optimise no_opt --parallel` 对 7 种已用 tile 全部成功（16m38s wall；每个 tile die 246.1×245.48 µm；KLayout DRC/route DRC/XOR/LVS 均为 0）；本机 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，本地 override 暂时关闭 RCX/SPEF 与 IRDrop；`gen_macro stitch` 与顶层 `eFPGA_top` PnR 正在继续。eMIPS extension adapter/loader 集成仍待后续。
 
 ## 0. 结论摘要
 
@@ -275,7 +276,18 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 | `ihp-sg13cmos5l` | 2,174（纯标准单元 2,172） | 36,309.09 | `eFPGA`×1 黑盒, `RM_IHPSG13_2P_256x32_c2_bm_bist`×1 | 同上（同名 2P 宏） |
 | `gf180mcuD` | 1,855（纯标准单元 1,850） | 54,162.17 | `eFPGA`×1 黑盒, `gf180mcu_fd_ip_sram__sram256x8m8wm1`×4 | 无 1RW1R 宏，4×256×8 单口 fallback（写优先，非真 1RW1R） |
 
-四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py` 重现（默认写 `build/fabulous_pdk/`）；RTL 编译/bitstream/仿真用 `rtl/asic/fabulous/run_rtl_sim.sh`（需要 FABulous 2.3.1 CLI、`task`、`bit_gen`、Yosys/nextpnr-generic/iverilog）。后续仍需完成 tile/fabric GDS 硬化、fabric 扩规模与 eMIPS extension-slot adapter/loader 集成。
+四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py` 重现（默认写 `build/fabulous_pdk/`）；RTL 编译/bitstream/仿真用 `rtl/asic/fabulous/run_rtl_sim.sh`（需要 FABulous 2.3.1 CLI、`task`、`bit_gen`、Yosys/nextpnr-generic/iverilog）。
+
+#### sky130A tile/fabric GDS 硬化进展
+
+`rtl/asic/fabulous/gds_override_sky130.yaml` + `run_gds.sh` 驱动 FABulous 2.3.1 的 LibreLane 插件物理流程。sky130A 的 `gen_macro all_tile --optimise no_opt --parallel` 已对 4×4 fabric 使用的全部 7 种 tile 完成硬化（`LUT4AB`、`W_IO`、`RAM_IO`、`N_term_single`、`S_term_single`、`N_term_RAM_IO`、`S_term_RAM_IO`；16m38s wall，793 min CPU）：
+
+- 全部 tile die 均为 246.1×245.48 µm；
+- 标准单元面积 (µm²)：`LUT4AB` 22,754.3、`RAM_IO` 15,557.4、`W_IO` 6,388.63、`N_term_single` 2,143.31、`S_term_single` 2,149.56、`N_term_RAM_IO`/`S_term_RAM_IO` 1,983.15；
+- 每个 tile 的 `route__drc_errors = 0`、`klayout__drc_error__count = 0`、`design__xor_difference__count = 0`、`design__lvs_error__count = 0`、`flow__errors__count = 0`；
+- Magic DRC 在 KLayout DRC 通过后被 `ConditionalMagicDRC` 跳过；RCX/SPEF 与 IRDrop 被本地 override 关闭（OpenROAD 26Q3 不支持 `set_extraction_rules_file`），且无 post-PnR STA 指标（tile 流程 warning）。
+
+`prepare_pdk_root.py` 可在不联网/不复制 PDK 的前提下为本地 CIEL PDK 建立 `ciel/<family>/versions/<recommended-hash>` 离线 alias；stitched fabric macro 与顶层 `eFPGA_top` PnR/DRC/LVS 结果随后更新。
 
 ---
 

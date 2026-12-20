@@ -38,6 +38,17 @@ pdk::sky130A:
   RT_CLOCK_MAX_LAYER: "met4"
   RT_MAX_LAYER: "met4"
 
+  # Local bring-up overrides for the Nix OpenROAD 26Q3 + LibreLane 3.1rc1
+  # environment (see ../../gds_override_sky130.yaml): the OpenROAD build lacks
+  # set_extraction_rules_file, and these core-only macros have no pad cells.
+  STA_CORNERS:
+    - nom_tt_025C_1v80
+  PAD_LIBS: {}
+  PAD_LEFS: []
+  PAD_GDS: []
+  PAD_VERILOG_MODELS: []
+  RUN_SPEF_EXTRACTION: false
+
 pdk::ihp-sg13g2:
   PDN_VERTICAL_LAYER: TopMetal1
   PDN_HORIZONTAL_LAYER: TopMetal2

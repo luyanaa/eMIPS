@@ -132,10 +132,15 @@ rationale in `gds_override_sky130.yaml` and `prepare_pdk_root.py`):
   LibreLane's `rcx.tcl`; `gds_override_sky130.yaml` disables
   `RUN_SPEF_EXTRACTION`/`RUN_IRDROP_REPORT` and trims `STA_CORNERS`/pad lists
   for this local-only run.  Re-enable RCX/SPEF once tool versions are aligned.
-- sky130A `gen_macro tile N_term_single --optimise no_opt` completed with
-  KLayout DRC error count 0, routing DRC errors 0, XOR difference 0 and LVS
-  errors 0 (3m50s wall; die 246.1 x 245.48 um).  The checked-in `run_gds.sh`
-  runs all 7 used tile types in parallel, then stitches the fabric.
+- sky130A `gen_macro all_tile --optimise no_opt --parallel` completed all 7
+  used tile types (`LUT4AB`, `W_IO`, `RAM_IO`, `N_term_single`, `S_term_single`,
+  `N_term_RAM_IO`, `S_term_RAM_IO`) in **16m38s wall** (793 min aggregate CPU).
+  Every tile has die 246.1 x 245.48 um, KLayout DRC = 0, routing DRC = 0,
+  XOR difference = 0 and LVS error = 0.  Standard-cell areas (um^2):
+  `LUT4AB` 22,754.3, `RAM_IO` 15,557.4, `W_IO` 6,388.63,
+  `N_term_single` 2,143.31, `S_term_single` 2,149.56,
+  `N_term_RAM_IO` / `S_term_RAM_IO` 1,983.15.  `gen_macro stitch` then
+  assembles the 4x4 fabric macro from these tile views.
 
 ```sh
 # example local setup (run from repo root)
