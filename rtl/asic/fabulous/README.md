@@ -79,7 +79,9 @@ deterministic run):
 
 The 4x4 seed only has 4 user IO bits, so the repo's `seq4_counter` design and
 testbench replace FABulous' stock 28-bit `sequential_16bit_en` demo for this
-tiny fabric.
+tiny fabric.  The script also runs `Test/blockram_1kb_tb.v` against
+`Fabric/BlockRAM_1KB.v` + `wrappers/sram_macro_behav.v`, checking a full
+32-bit write/read and a byte-masked write (`BLOCKRAM_1KB SIM PASS`).
 
 ## Four-PDK ASIC top/SRAM synthesis experiment
 

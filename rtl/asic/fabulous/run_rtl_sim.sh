@@ -41,3 +41,11 @@ fi
 
 "$FAB" -p "$HERE" run "compile_design ./user_design/seq4_counter.v"
 "$FAB" -p "$HERE" run "run_simulation fst ./user_design/seq4_counter.bin"
+
+# Also smoke-test the BlockRAM_1KB port adapter + behavioural SRAM model.
+mkdir -p "$HERE/Test/build"
+iverilog -g2012 -o "$HERE/Test/build/blockram_1kb_tb.vvp" \
+    "$HERE/Fabric/BlockRAM_1KB.v" \
+    "$HERE/wrappers/sram_macro_behav.v" \
+    "$HERE/Test/blockram_1kb_tb.v"
+vvp "$HERE/Test/build/blockram_1kb_tb.vvp"
