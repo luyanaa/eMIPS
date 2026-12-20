@@ -57,8 +57,8 @@ Zero-install CLI: `tools/m2v/m2v [-v] input.bbw [-o output.v]` (also
 
 ## Validation performed
 
-- `python3 -m pytest -q tests/bbtools tests/m2v tests/integration tests/mmchain tests/scripts`
-  from a clean tree -> **74 passed, 1 skipped** (the skipped test is the
+- `python3 -m pytest -q tests/bbtools tests/m2v tests/integration tests/mmchain`
+  from a clean tree -> **65 passed, 1 skipped** (the skipped test is the
   opt-in full ECP5 smoke).
 - `bash tests/integration/run_m2v_ecp5_smoke.sh` -> **PASS**:
   - `branch`: `bbtools-ng` patches a raw MIPS image's register-only block;
@@ -113,29 +113,24 @@ under `sim/build/mmchain/src/` without touching the originals.
   unless the original SDK header is recovered; Windows-only `win_*.c` sources
   and MMLite RTOS image compilation remain outside this bare-metal rebuild.
 
-## Modernized PR-flow scripts (`scripts/`)
+## Removed legacy ISE PR flow (`eMIPS_Sources/Scripts/`, `Contraints/`, `scripts/`)
 
-The 16 Windows ISE 8.2i `.bat` files originally shipped in
-`eMIPS_Sources/Scripts/` were replaced by the cross-platform
-`scripts/emips_pr.py` at the repository root (stdlib-only Python 3; see
-`scripts/README.md`), and the legacy `eMIPS_Sources/Scripts/` directory was
-removed from the working tree (the original scripts remain available in the
-initial git commit):
+ISE 8.2i was only used for the original ML401/Virtex-4 runtime partial
+reconfiguration flow, which the open-source port does not preserve.  The 16
+Windows `.bat` files under `eMIPS_Sources/Scripts/` are not in the working
+tree (available in the initial git commit).  A temporary cross-platform
+driver `scripts/emips_pr.py` with unit tests was later added for the same
+legacy flow, and on 2026-12-21 the remaining ISE-only files were cleaned up:
 
-- `list`, `top`, `base`, `ext <name>|all`, `merge <name>|all` cover all 16
-  originals (`eMIPS_PR_Top.bat`, `eMIPS_PR_TISA.bat`, seven
-  `eMIPS_PR_Extension0_<name>.bat` builds and their `_merge.bat` scripts).
-- Preserves the original `ngdbuild`/`map`/`par`/`PR_VERIFYDESIGN`/
-  `PR_ASSEMBLE` argument order and artifact names (`MIPSPL_FPGA3_BASE_ROUTED.ncd`,
-  `MIPSPL_FPGA3_EXT0_<TAG>_ROUTED.ncd`), but resolves paths from the repo root
-  or CLI options, validates inputs and tools before running, writes only under
-  `--work-dir` (default `build/pr/`, gitignored), and supports `--dry-run`.
-- The legacy ISE synthesis tree (`Synthesis/`), PR bus-macro NMC dir and base
-  `static.used` are not distributed; the current open-source board flow is the
-  static ECP5 flow (`sim/run_ecp5.sh`, `EXT=noext|mmldiv64|generated`), which
-  has no runtime partial reconfiguration.
-- `tests/scripts/test_emips_pr.py` covers the extension inventory, dry-run
-  plans, error handling and execution with fake ISE tools.
+- `eMIPS_Sources/Contraints/*.ucf` / `*.xcf` (ML401 pin/floor-plan/PlanAhead
+  constraints),
+- `scripts/emips_pr.py`, `scripts/README.md`,
+- `tests/scripts/test_emips_pr.py`.
+
+All of these remain recoverable from git history.  Nothing in the current
+Verilator simulation, ECP5 static build (`sim/run_ecp5.sh`,
+`EXT=noext|mmldiv64|generated`), `tools/mmchain` rebuild or `rtl/asic/`
+experiments depends on ISE or runtime partial reconfiguration.
 
 ## Microsoft-binary removal (final cleanup)
 
@@ -153,9 +148,10 @@ manifest) and then deleted:
   `tb/` is now source-only (C/asm sources, scripts, docs and
   `tb/bbtools/patts.bbw`).
 
-In addition, the legacy `eMIPS_Sources/Scripts/` batch directory was removed
-once `scripts/emips_pr.py` replaced it (see the previous section; the original
-`.bat` files remain available in the initial git commit).  The
+In addition, the legacy ISE files (`eMIPS_Sources/Scripts/`,
+`eMIPS_Sources/Contraints/`) and the temporary modernized PR helper
+(`scripts/emips_pr.py`, its README and tests) were removed from the working
+tree; they remain available in git history (see the previous section).  The
 `Microsoft eMIPS.pdf` manual was moved out of the repository to
 `~/emips-ms-archive/Microsoft eMIPS.pdf`.
 
@@ -172,8 +168,8 @@ Reproducibility after cleanup:
   regenerates `sim/models/bram2.hex`; both are wired into every simulation
   script and into `host_uart_boot.py`.
 - From a clean tree (no `sim/build/`, no `bram2.hex`):
-  `python3 -m pytest -q tests/bbtools tests/m2v tests/integration tests/mmchain tests/scripts`
-  -> **74 passed, 1 skipped**, and
+  `python3 -m pytest -q tests/bbtools tests/m2v tests/integration tests/mmchain`
+  -> **65 passed, 1 skipped**, and
   `FAST_DELAY=1 bash sim/run_ecp5_sim.sh tdiv 60` auto-builds its image and
   prints `TEST PASSED SUCCESSFULLY`.
 - `tests/mmchain` includes a reproducibility test: two independent builds of

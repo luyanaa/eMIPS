@@ -4,7 +4,7 @@
 > 分析日期：2026-12-17
 > 方法：手册通读 + 全部 RTL 静态扫描（模块/原语/黑盒/时钟/接口统计）+ 公开资料（MSR 项目页与论文、AMD UG909、RISC-V 扩展接口资料）
 >
-> **注意（2026-12-20 补充）**：本文描述的是清理前的原始发行包。文中提到的预编译比特流（`eMIPS_Configurations/`）、Win32 BBTools/m2v 二进制、`tb/` 预编译镜像、`bram2.coe` 与 VPI DLL 已从仓库移除并存档于仓外（`~/emips-ms-archive/`）；当前仓库用 `tools/mmchain`（mips-linux-gnu-gcc-14）按需从 `tb/` 源码重建全部测试镜像与 bram2 引导 hex，见 `docs/eMIPS_toolchain_port_report.md`。原 `eMIPS_Sources/Scripts/*.bat`（ISE 8.2i PR 流程）已从工作树删除（仍可在初始 git 提交中找回），其现代化跨平台替代为根目录的 `scripts/emips_pr.py`（见 `scripts/README.md`）。手册 `Microsoft eMIPS.pdf` 也已移至仓外 `~/emips-ms-archive/Microsoft eMIPS.pdf`。
+> **注意（2026-12-20、2026-12-21 补充）**：本文描述的是清理前的原始发行包。文中提到的预编译比特流（`eMIPS_Configurations/`）、Win32 BBTools/m2v 二进制、`tb/` 预编译镜像、`bram2.coe` 与 VPI DLL 已从仓库移除并存档于仓外（`~/emips-ms-archive/`）；当前仓库用 `tools/mmchain`（mips-linux-gnu-gcc-14）按需从 `tb/` 源码重建全部测试镜像与 bram2 引导 hex，见 `docs/eMIPS_toolchain_port_report.md`。原 `eMIPS_Sources/Scripts/*.bat`（ISE 8.2i PR 流程）已从工作树删除（仍可在初始 git 提交中找回）；其临时跨平台替代 `scripts/emips_pr.py`、`scripts/README.md`、`tests/scripts/test_emips_pr.py` 与 ISE 残余约束 `eMIPS_Sources/Contraints/` 也已于 2026-12-21 清理（均可在 git 历史中找回），当前流程不再保留或依赖 ISE/运行时 PR。手册 `Microsoft eMIPS.pdf` 也已移至仓外 `~/emips-ms-archive/Microsoft eMIPS.pdf`。
 
 ---
 

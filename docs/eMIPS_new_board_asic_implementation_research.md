@@ -35,7 +35,7 @@
 
 本报告不再把 legacy ML401 / Virtex-4 / ISE 8.2i PR 流程作为约束条件：
 
-- `eMIPS_Sources/Contraints/*.ucf` / `*.xcf` 只描述 ML401（xc4vlx25-10ff668）的管脚、PR floorplan、bus macro LOC 和旧时钟；不能直接用于 ULX3S，也不是当前 ECP5 或 ASIC 流程的输入，建议不再修改/维护。
+- 原 `eMIPS_Sources/Contraints/*.ucf` / `*.xcf` 只描述 ML401（xc4vlx25-10ff668）的管脚、PR floorplan、bus macro LOC 和旧时钟，不能直接用于 ULX3S 或 ASIC；这些 ISE 残余文件及临时 `scripts/emips_pr.py` 已从工作树清理（原文件可在 git 历史中找回）。
 - 当前真正运行的新板流程是 `rtl/ecp5/` + `sim/run_ecp5.sh`（Yosys `synth_ecp5` → nextpnr-ecp5 → ecppack），软件镜像用 `tools/mmchain` 重建。
 - ASIC 目标使用本地 LibreLane/OpenROAD 开源流；当前 `docs/eMIPS_open_flow_port_addendum.md` 已有路线级分析，本报告补充实测环境、约束/宏/时钟/复位/RTL 审计与可执行里程碑。
 
@@ -133,7 +133,7 @@ assign GPIO_OUT = {28'b0, sw}; // 拨码开关直接进 GPIO 读总线
 2. **复位/异步输入**：修改后仍有 `<async> -> SYSCLK` 首级同步器输入路径是组合/亚稳态边界；属正常同步器结构，但若做形式化/CDC 需加相应约束与白名单。`top_dcm_ecp5.v` 的 `RESET` 端口实际未使用（PLL 复位脚固定 0，靠 `LOCKED_OUT→DCMLOCK` 进入 clockmaster 复位逻辑）；上电若按键未按下，PLL 锁定期间 SYSCLK 不起振，复位同步器/时钟master 等 PLL 锁定后释放，功能上 OK，但 ASIC/更严格复位路径应显式处理（见 §3）。
 3. **数据/控制路径时序**：当前 50MHz 下 SYSCLK post-route Fmax 78.51 MHz 余量足够；timer 单时钟已完成，如未来提高频率，优先做 PCLK→CE，再做流水线/存储端口改造（主报告 §6.8）。
 4. **无运行时 PR**：ECP5 开源流只能静态编入 `EXT=noext|mmldiv64|generated`；原 ML401 的 `PR_VERIFYDESIGN`/`PR_ASSEMBLE`/动态扩展不适用于当前 ECP5 开源流。
-5. **旧 ML401 约束**：`eMIPS_Sources/Contraints` 对 ULX3S/ASIC 无输入作用；不需要为了保留 ISE 流程维护它。
+5. **旧 ML401 约束（已清理）**：`eMIPS_Sources/Contraints` 的 UCF/XCF 与临时 `scripts/emips_pr.py`/`tests/scripts/` 已从工作树删除，当前 ECP5/ASIC 流程不依赖它们。
 
 ---
 
@@ -308,4 +308,4 @@ ls ~/.ciel/ihp-sg13g2/libs.ref/ ~/.ciel/ihp-sg13g2/libs.ref/sg13g2_sram/lef
 - `rtl/ecp5/tisa/timer_controller.v`（单时钟 + `tmr_tick` CE 实现；原双时钟/阻塞赋值审计点已解决）；
 - `rtl/asic/fabulous/`（FABulous 四 PDK top/instance/SRAM macro 初步实验，见 `rtl/asic/fabulous/README.md`）；
 - `rtl/ecp5/mem/blockram_br.v`、`rtl/ecp5/mem/sram_bridge.v`、`rtl/mem/sram_macro_wrap.v`、`rtl/mem/bram_wrap.v`（存储替换接口）；
-- `scripts/README.md`、`docs/eMIPS_phaseB_port_report.md`、`docs/eMIPS_open_flow_port_addendum.md`（旧流程/路线背景）。
+- `docs/eMIPS_phaseB_port_report.md`、`docs/eMIPS_open_flow_port_addendum.md`（旧流程/路线背景）。
