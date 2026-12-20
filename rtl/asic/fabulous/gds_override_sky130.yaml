@@ -1,0 +1,18 @@
+# Local FABulous tile-GDS override for sky130A in this environment.
+#
+# Required because the Nix OpenROAD 26Q3 build used with LibreLane 3.1.0rc1
+# does not implement `set_extraction_rules_file`, which LibreLane's rcx.tcl
+# invokes in OpenROAD.RCX.  Disabling RCX/IRDrop lets the tile flow complete
+# placement, routing, GDS stream-out and DRC/LVS; SPEF extraction is absent
+# until OpenROAD/LibreLane versions are aligned.
+#
+# The single timing corner and empty pad lists avoid loading all sky130 IO/pad
+# liberty/LEF/GDS files on every OpenROAD invocation for these core-only tiles.
+STA_CORNERS:
+  - nom_tt_025C_1v80
+PAD_LIBS: {}
+PAD_LEFS: []
+PAD_GDS: []
+PAD_VERILOG_MODELS: []
+RUN_SPEF_EXTRACTION: false
+RUN_IRDROP_REPORT: false

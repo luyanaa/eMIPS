@@ -109,6 +109,49 @@ The macro adapters are:
   require a write and independent read through the same port pair on GF180).
 - `wrappers/sram_macro_behav.v`: behavioural model for RTL simulation only.
 
+## FABulous GDS hardening (sky130A bring-up, in progress)
+
+FABulous 2.3.1's tile/fabric GDS flow uses its LibreLane plugin
+(`librelane_plugin_fabulous`) with the checked-in `Fabric/gds_config.yaml`,
+`Tile/*/gds_config.yaml`, `Fabric/std_cell_library.yaml` and the tile/CSV files.
+`run_gds.sh` drives `gen_macro all_tile` and `gen_macro stitch`.
+
+Local environment quirk summary (discovered while bringing this up; full
+rationale in `gds_override_sky130.yaml` and `prepare_pdk_root.py`):
+
+- FABulous 2.3.1 needs LibreLane's plugin API (the local working Python path
+  resolves LibreLane 3.1.0rc1); set `_LLN_OVERRIDE_YOSYS` to a Yosys built with
+  `-y`/pyosys (Nix Yosys 0.70) so `Yosys.JsonHeader`/`Yosys.Synthesis` work
+  with miniforge Python.
+- FABulous's CIEL hook expects `<FAB_PDK_ROOT>/ciel/<family>/versions/<hash>`.
+  Use `prepare_pdk_root.py` to create an offline symlink alias from a locally
+  installed CIEL version (no PDK download).
+- The local Nix OpenROAD 26Q3 build lacks `set_extraction_rules_file` used by
+  LibreLane's `rcx.tcl`; `gds_override_sky130.yaml` disables
+  `RUN_SPEF_EXTRACTION`/`RUN_IRDROP_REPORT` and trims `STA_CORNERS`/pad lists
+  for this local-only run.  Re-enable RCX/SPEF once tool versions are aligned.
+- sky130A `gen_macro tile N_term_single --optimise no_opt` completed with
+  KLayout DRC error count 0, routing DRC errors 0, XOR difference 0 and LVS
+  errors 0 (3m50s wall; die 246.1 x 245.48 um).  The checked-in `run_gds.sh`
+  runs all 7 used tile types in parallel, then stitches the fabric.
+
+```sh
+# example local setup (run from repo root)
+rtl/asic/fabulous/prepare_pdk_root.py --pdk sky130A \
+  --hash 2fdf40d5736413bb321c31418462aefc17b919b8 \
+  --work-dir /tmp/opencode/fab_pdkroot
+export FAB_PDK_ROOT=/tmp/opencode/fab_pdkroot FAB_PDK=sky130A \
+       FAB_PDK_HASH=2fdf40d5736413bb321c31418462aefc17b919b8
+export FABULOUS=/path/to/FABulous
+export _LLN_OVERRIDE_YOSYS=/path/to/nix-yosys-0.70/bin/yosys
+# add Nix openroad/klayout, magic/netgen, oss-cad-suite and task/bit_gen to PATH
+./rtl/asic/fabulous/run_gds.sh all
+```
+
+The generated macro/fabric views land under `Tile/*/macro/` and
+`Fabric/macro/` (gitignored); `gen_macro stitch` writes the stitched `eFPGA`
+macro final views there for the top-level `eFPGA_top` ASIC flow.
+
 ## Status / next steps toward a complete ASIC eFPGA
 
 Verified in this pass:

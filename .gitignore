@@ -30,3 +30,4 @@ rtl/asic/fabulous/eFPGA_geometry.csv
 rtl/asic/fabulous/Fabric/macro/
 rtl/asic/fabulous/Tile/**/macro/
 rtl/asic/fabulous/gds/
+rtl/asic/fabulous/Tile/*/io_pin_order.yaml
