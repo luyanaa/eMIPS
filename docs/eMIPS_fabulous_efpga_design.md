@@ -1,38 +1,49 @@
 # eMIPS + FABulous eFPGA: interface mapping and M3 integration design
 
-Status: design memo / pass-2 planning + sky130A bring-up results (2026-12-21).
+Status: design memo / pass-2 planning + sky130A 4x4 bring-up + 8x8 RTL / M3 prototype results (2026-12-21).
 This captures the interface facts and architecture decisions for turning the
 FABulous bring-up project in `rtl/asic/fabulous/` into a complete eMIPS ASIC
 prototype with a runtime-reconfigurable extension slot.
 
 ## 1. Current bring-up baseline
 
-- `rtl/asic/fabulous/` is a full FABulous 2.3.1 project for a 4x4 grid:
-  4 `LUT4AB` tiles = 32 LUT4 + 32 FF, 2 `RAM_IO` tiles feeding one
-  `BlockRAM_1KB`, 4 external user IO bits (`I_top/O_top/T_top[3:0]`), and a
-  real generated `Fabric/eFPGA.v` (not a blackbox).
-- `run_rtl_sim.sh` compiles `seq4_counter.v` through Yosys `synth_fabulous`,
-  `nextpnr-generic --uarch fabulous` and `bit_gen`, then uploads the real
-  bitstream via `SelfWriteStrobe/SelfWriteData` in Icarus Verilog and checks
-  100 cycles against a golden model (PASS).  Repeated runs are byte-identical.
-  Gate-level simulation of the hardened tile/fabric netlists also passes
-  (`PASS` for 100 cycles; 50.6 s) after including the generated
-  `force_block.vh` X-init in `Test/seq4_counter_tb.v` under `GL_SIM`
-  (2,164 net deposits + 124 flop Q deposits; the test used the temporary
-  FABulous project sandbox with `sram_macro_behav.v`).
-- `run_synth.py` synthesizes `eFPGA_top` (with `eFPGA` abstracted by
-  `eFPGA_bb.v`) and the SRAM macro wrapper on sky130A, ihp-sg13g2,
-  ihp-sg13cmos5l and gf180mcuD (all four pass LibreLane `Yosys.Synthesis`).
-- sky130A tile hardening (all 7 used tile types) and `gen_macro stitch`
-  (4x4 `eFPGA` macro 987.16 x 984.64 um) completed with DRC/LVS/XOR = 0.
-  `run_asic_top.py` completed `eFPGA_top` through `Magic.StreamOut`: die
-  1660 x 1050 um, 8,679 standard cells (30,593.1 um^2) + 2 macros, route DRC
-  0, antenna 0, setup/hold violations 0 (mid-PnR STA +18.1065 ns / +0.108927
-  ns), 13 max-slew violations; final GDS 38,925,602 B.  Bring-up caveats:
-  RCX/SPEF/IRDrop and `STAPostPNR` are disabled locally, the fabric has no
-  liberty model, and PSM still reports 470,835 unconnected SRAM macro power
-  shapes (waived via `ERROR_ON_PDN_VIOLATIONS=False`; see the research report
-  §3.6 for details and the required tapeout fix).
+- `rtl/asic/fabulous/` is now a full FABulous 2.3.1 project for an **8x8
+  grid** (6 interior rows x 8 columns): 36 `LUT4AB` = 288 LUT4 + 288 FF, 6
+  `W_IO` rows = 12 external IO bits (`I_top/O_top/T_top[11:0]`), 6 `RAM_IO`
+  tiles feeding 3 `BlockRAM_1KB` instances (each uses one sky130/IHP SRAM
+  macro or four GF180 macros), 64 tile positions, 160 frames x 6 rows, 4,504
+  B bitstream (`seq4_counter.bin` 1,126 words), and a real generated
+  `Fabric/eFPGA.v` (not a blackbox).
+- `run_rtl_sim.sh` compiles `seq4_counter.v` through Yosys `synth_fabulous`
+  (90 cells), `nextpnr-generic --uarch fabulous` (54.05 -> 75.19 MHz) and
+  `bit_gen`, then uploads the bitstream via `SelfWriteStrobe/SelfWriteData`
+  in Icarus Verilog and checks 100 cycles against golden (PASS).  Gate-level
+  simulation of the previous 4x4 hardened tile/fabric netlists also passes
+  (PASS for 100 cycles; 50.6 s) after including the generated `force_block.vh`
+  X-init in `Test/seq4_counter_tb.v` under `GL_SIM`; rerunning GL sim on 8x8
+  hardened views waits for the 8x8 stitch.
+- `run_synth.py` synthesizes `eFPGA_top` (with the 8x8 `eFPGA_bb.v`
+  abstraction) and three SRAM macro wrappers per PDK on sky130A (2,101 cells
+  / 25,534.49 um^2), ihp-sg13g2 and ihp-sg13cmos5l (3,706 / 57,065.64 um^2),
+  and gf180mcuD (2,736 / 78,522.30 um^2); all four pass LibreLane
+  `Yosys.Synthesis` with 1 `eFPGA` + 3 (sky130/IHP) or 12 (GF180) SRAM macros.
+- **M3 prototype implemented and simulated**: `rtl/asic/efpga_config_mmio.v`
+  (EXT_CONFIG at `0xFFEE1000`, registers CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/
+  SYNC, auto sync/frame mode), `rtl/asic/ext0_efpga_bridge.v` (extension0
+  subset bridge for opcode 0x1E, funct[1:0] selecting 4 fabric ALU ops),
+  `Fabric/eFPGA_top_bridge.v` (raw RAM_IO buses re-exposed instead of the 3
+  BlockRAMs), and `user_design/efpga_cfu_alu.v` + `coproc_wrapper` mapped to
+  RAM_IO InPass/OutPass BELs.  `run_m3_sim.sh` passes both
+  `efpga_loader_tb` (160 frames loaded through the MMIO loader, 100-cycle
+  seq4 golden match) and `efpga_bridge_tb` (loader + extension0 handshake +
+  8x8 CFU add/xor/and/or with register write port 1) in 1m03s.
+- sky130A tile hardening (all 7 used tile types) and the **previous 4x4**
+  `gen_macro stitch` (987.16 x 984.64 um) and top `eFPGA_top` PnR/GDS
+  (die 1660 x 1050 um, 8,679 stdcells, route DRC 0, setup/hold violations 0,
+  PSM 470,835 waived) completed.  With the 8x8 fabric the 8x8 stitch/top GDS
+  must be regenerated (`run_gds.sh stitch`); `run_asic_top.py` now detects the
+  3 SRAM instances, stacks them to the right of `eFPGA`, and rejects stale
+  macro LEFs early.
 
 ## 2. Why the stock fabric boundary cannot carry extension0 directly
 
@@ -50,8 +61,9 @@ Stock FABulous 2.3.1 tiles have no `CPU_IF`/`CPU_IRQ`/`WARMBOOT` tile in the
 wheel/template.  Their only user-facing boundary resources are:
 
 - `W_IO`: **2 bidirectional user bits per interior row** (`A`, `B`), plus
-  `A_config_C/B_config_C[3:0]` static configuration outputs.  4x4 grid has
-  4 user bits; 8x8 grid has 12; 14x10 interior template has 28.
+  `A_config_C/B_config_C[3:0]` static configuration outputs.  The earlier
+  4x4 grid had 4 user bits; the current 8x8 grid has 12; a 14x10 interior
+  template has 28.
 - `RAM_IO`: 16 pass-through input bits + 28 output bits per `RAM_IO` tile
   (4-bit nibble groups) and 4 config-access bits.  In stock `eFPGA_top` these
   are wired internally to `BlockRAM_1KB`, not exposed at the top ports.
@@ -105,6 +117,19 @@ EXT_CONFIG MMIO peripheral (hard RTL, e.g. 0xFFEE1000 region)
   - optional CFG_FRAME_DATA/ROW/COMMIT for a direct-frame wrapper
 ```
 
+**Implementation status (prototype):** the `EXT_CONFIG` register block and
+the `ext0_efpga_bridge` subset are implemented in `rtl/asic/` and verified
+against the 8x8 fabric RTL (`run_m3_sim.sh`):
+`efpga_config_mmio` loads 160-frame bitstreams through auto sync/frame
+registers (word counter reads 1122); `ext0_efpga_bridge` claims opcode
+`6'b011110` (0x1E), `funct[1:0]` selects add/xor/and/or in the fabric CFU,
+uses `RDREG1/2DATA`, `ACK/GR`, `REGWRITE1/RDREG1/WRDATA1`, `REGRDY/FULL/EMPTY`,
+`EXTNOP_MA` and `DNE_OUT`, and drops ACK on the PCLK phase.  The testbench
+emulates the TISA register-file/handshake side; integrating the bridge into
+the eMIPS core/memory_controller and adding memory/PC/exception/REWB semantics
+is the next step.  The loader's `BYTES` byte-lane masking is ignored (32-bit
+word accesses only).
+
 Why this shape:
 
 - `ext0_efpga_bridge` absorbs the timing-sensitive eMIPS protocol (active-low
@@ -129,26 +154,29 @@ Why this shape:
 
 ## 4. Fabric scale decision
 
-- **4x4 (current, committed):** 32 LUT4, 4 IO bits, 1 BRAM; ideal for proving
-  the generator, bitstream, simulation and GDS flow, unusable for an eMIPS
-  extension interface on its own.
-- **8x8 full grid (6 interior rows x 8 cols, W_IO + LUT4AB columns + RAM_IO):**
-  36 LUT4AB = 288 LUT4, 6 W_IO rows = 12 IO bits, 3 `BlockRAM_1KB`; good next
-  bring-up target if the custom top wrapper re-exposes one RAM_IO pair for
-  32-bit data.  Config shape 160 frames x 6 rows; full stream ~4.5 KB.
+- **4x4 (earlier seed):** 32 LUT4, 4 IO bits, 1 BRAM; proved the generator,
+  bitstream, simulation and GDS flow, but too small for an eMIPS extension
+  interface.
+- **8x8 full grid (current, checked in):** 6 interior rows x 8 cols (col0
+  W_IO, cols1-6 LUT4AB, col7 RAM_IO): 36 LUT4AB = 288 LUT4, 6 W_IO rows = 12
+  IO bits, 6 RAM_IO = 3 `BlockRAM_1KB`; custom `eFPGA_top_bridge.v` re-exposes
+  all RAM_IO pass-through buses (96 inputs, 168 outputs) and the CFU-ALU demo
+  uses 68 input bits / 33 output bits.  Config shape 160 frames x 6 rows;
+  4,504-byte bitstream.  The 8x8 sky130A stitched GDS/top PnR is the next
+  physical step.
 - **14x10 interior (16x10 full grid, stock template class):** 84 LUT4AB = 672
   LUT4, 14 W_IO rows = 28 IO bits, 7 BRAM, 14 RegFile, 7 DSP; still needs the
   custom top/IO wrapper for wide eMIPS data, and tile/fabric GDS time grows.
   The 558-bit extension0 still cannot be exposed pin-for-pin without custom
   tiles.
 
-Recommended next milestone: scale the checked-in project to 8x8 (or 8x4 first if
-GDS run time is limiting), add the RAM_IO re-exposal and bridge/MMIO blocks,
-and run full-fabric Verilator tests (bitstream load, counter/mmldiv-like
-extension, unload/reload a second frame/bitstream).  In parallel, close the
-sky130A top-level signoff gaps (verified SRAM power hook, fabric timing model,
-RCX/SPEF STA, DRC/XOR/LVS) rather than treating the 4x4 `Magic.StreamOut` GDS
-as a tapeout result.
+Next milestone: regenerate the 8x8 sky130A stitched fabric + top GDS/top
+flow (and signoff gaps: SRAM power hook/LVS, fabric timing model, RCX/SPEF
+STA, DRC/XOR/LVS), integrate `ext0_efpga_bridge`/`efpga_config_mmio` into the
+eMIPS ASIC core top and `memory_controller`, add memory/PC/exception/REWB
+coverage and runtime partial reconfiguration, then evaluate 14x10 scaling.
+The 8x8 RTL + M3 simulation is in place; the 4x4 `Magic.StreamOut` GDS is not
+a tapeout result.
 
 ## 5. Known risks / deferred work
 
@@ -175,6 +203,12 @@ as a tapeout result.
   stripes and must not be used.
 - KLayout/Magic DRC, XOR, Netgen LVS, `--to full`, and IHP/GF180 full
   tile/stitch/top GDS flows have not been validated locally.
+- The 8x8 checked-in project currently has only the previous 4x4 stitched
+  macro views on disk; 8x8 stitch/top PnR/GDS and gate-level sim on the 8x8
+  hardened views are pending.  The M3 bridge implements only the single-write
+  CFU subset (add/xor/and/or, no memory/PC/exception/REWB yet) and its
+  extension0 handshake was verified against a TISA-style testbench model, not
+  the full TISA core.
 - Licensing: eMIPS-derived RTL remains Microsoft Shared Source 1.0;
   generated FABulous project sources are from the Apache-2.0 FABulous 2.3.1
   template (see `rtl/asic/fabulous/README.md`).

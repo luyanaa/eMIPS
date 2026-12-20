@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Synthesize the FABulous eFPGA-top experiment on four PDKs with LibreLane.
 
-The design is generated from a 4x4 FABulous fabric (see README.md):
+The design is generated from an 8x8 FABulous fabric (see README.md):
 `eFPGA_top` instantiates the hardened-fabric blackbox `eFPGA` (`eFPGA_inst`)
-and `BlockRAM_1KB`, which in turn instantiates the PDK SRAM macro through one of
-the wrappers in `wrappers/`.  This script runs the `Yosys.Synthesis` step of
+and three `BlockRAM_1KB` wrappers, each of which instantiates a PDK SRAM macro
+through one of the wrappers in `wrappers/`.  This script runs the `Yosys.Synthesis` step of
 LibreLane for sky130A, ihp-sg13g2, ihp-sg13cmos5l and gf180mcuD, writing
 configs/runs under `--work-dir` (default `build/fabulous_pdk`).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile the checked-in seq4_counter user design for the small 4x4 FABulous
+# Compile the checked-in seq4_counter user design for the 8x8 FABulous
 # fabric and run its bitstream-upload RTL simulation.
 #
 # Prerequisites on PATH:

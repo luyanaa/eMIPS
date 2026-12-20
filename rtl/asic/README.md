@@ -1,24 +1,47 @@
 # ASIC target notes (`rtl/asic/`)
 
-This directory is a starting point for the open-source ASIC port of eMIPS.
-It is **research / planning only right now** — the existing working targets
-are the ECP5 board port in `rtl/ecp5/` and the simulation/test setup in `sim/`
-(see `docs/eMIPS_phaseB_port_report.md` and
-`docs/eMIPS_new_board_asic_implementation_research.md`).
+This directory holds the eMIPS open-source ASIC port bring-up.  The working
+board target is still the ECP5 port in `rtl/ecp5/` (simulation/test setup in
+`sim/`; see `docs/eMIPS_phaseB_port_report.md`), while the FABulous eFPGA
+project, EXT_CONFIG MMIO loader and extension0 CFU bridge prototype live here.
+The broader plan is in `docs/eMIPS_new_board_asic_implementation_research.md`
+and `docs/eMIPS_fabulous_efpga_design.md`.
 
 ## FABulous eFPGA project (`rtl/asic/fabulous/`)
 
 `rtl/asic/fabulous/` is now a self-contained FABulous 2.3.1 project on the
-tiny 4x4 bring-up fabric (4 LUT4AB = 32 LUT4 + 32 FF, 1x BlockRAM_1KB via
-`fabulous_sram_macro`, 4 user IO bits).  Full generated fabric RTL, tile RTL,
-configuration logic, bitstream spec, a matching `seq4_counter` user design
-and testbench are checked in.  `rtl/asic/fabulous/run_rtl_sim.sh` compiles the
-design to a real bitstream and runs the SelfWrite upload RTL simulation
-(PASS).  `rtl/asic/fabulous/run_synth.py` keeps the four-PDK LibreLane top
-synthesis experiment using the `eFPGA_bb.v` macro blackbox and per-PDK SRAM
-wrappers (`sky130A`, `ihp-sg13g2`, `ihp-sg13cmos5l`, `gf180mcuD`).  See
-`rtl/asic/fabulous/README.md`.  Tile/fabric GDS hardening, scale-up and
-eMIPS extension-slot integration remain next steps.
+**8x8 bring-up fabric** (36 LUT4AB = 288 LUT4 + 288 FF, 6 RAM_IO = 3
+`BlockRAM_1KB` via `fabulous_sram_macro`, 6 W_IO rows = 12 user IO bits,
+160 frames x 6 rows, 4,504-byte `seq4_counter` bitstream).  Full generated
+fabric RTL, tile RTL, configuration logic, bitstream spec, `seq4_counter`
+and `efpga_cfu_alu` user designs, RTL testbenches, and the sky130A GDS
+driver are checked in.  `run_rtl_sim.sh` compiles/upload-checks
+`seq4_counter` (PASS) and `run_synth.py` keeps the four-PDK LibreLane top
+synthesis experiment using the 8x8 `eFPGA_bb.v` blackbox and per-PDK SRAM
+wrappers (sky130A, ihp-sg13g2, ihp-sg13cmos5l, gf180mcuD; all PASS with 3
+BRAM wrappers).  See `rtl/asic/fabulous/README.md`.
+
+M3 prototype modules added in this pass:
+
+- `efpga_config_mmio.v`: EXT_CONFIG MMIO loader at `0xFFEE1000` (CTRL,
+  STATUS, FRAME_ADDR, DATA, COMMIT, SYNC registers; auto sync/frame mode;
+  160-frame bitstream verified).
+- `ext0_efpga_bridge.v`: extension0 subset bridge for opcode 0x1E
+  (`funct[1:0]` selects add/xor/and/or in the fabric CFU; ACK/GR/PCLK and
+  register write port 1 handshake; memory/PC/exception/REWB tied off).
+- `tb/efpga_loader_tb.v`, `tb/efpga_bridge_tb.v`: Icarus tests run by
+  `rtl/asic/fabulous/run_m3_sim.sh` (loader + bridge + re-exposed RAM_IO +
+  8x8 CFU fabric, PASS in 1m03s).
+- `fabulous/Fabric/eFPGA_top_bridge.v` and `user_design/efpga_cfu_alu.v`:
+  custom wrapper exposing 96-bit RAM2FAB_D_I / 96-bit FAB2RAM_D_O / 48-bit
+  FAB2RAM_A_O / 24-bit FAB2RAM_C_O and the fabric ALU user design.
+
+Next steps: regenerate the 8x8 sky130A stitch/top GDS (`run_gds.sh stitch`
+then `run_asic_top.py`, which now auto-instantiates 3 SRAM macros and checks
+the stitched LEF pin set), close top-level signoff (SRAM power hook/LVS,
+fabric timing model, RCX/SPEF/STA, DRC/XOR/LVS), and integrate the loader +
+bridge into the eMIPS core/memory_controller with wider CFU/memory/`load_return`
+semantics and runtime partial reconfiguration.
 
 ## Planned direction
 

@@ -3,10 +3,10 @@
 `default_nettype none
 
 module seq4_counter_tb ();
-    wire [3:0] I_top;
-    wire [3:0] T_top;
-    reg  [3:0] O_top = 4'b0;
-    wire [7:0] A_cfg, B_cfg, Config_accessC;
+    wire [11:0] I_top;
+    wire [11:0] T_top;
+    reg  [11:0] O_top = 12'b0;
+    wire [23:0] A_cfg, B_cfg, Config_accessC;
 
     reg         CLK               = 1'b0;
     reg         resetn            = 1'b1;
@@ -84,6 +84,7 @@ module seq4_counter_tb ();
         #10000;
         resetn = 1'b1;
         #10000;
+        O_top = 12'b0;
         repeat (20) @(posedge CLK);
         #2500;
         for (i = 0; i < MAX_BITBYTES; i = i + 4) begin
@@ -96,15 +97,15 @@ module seq4_counter_tb ();
         end
         config_done = 1'b1;
         repeat (100) @(posedge CLK);
-        O_top = 4'b0011;
+        O_top[3:0] = 4'b0011;
         repeat (5) @(posedge CLK);
-        O_top = 4'b0010;
+        O_top[3:0] = 4'b0010;
         for (i = 0; i < 100; i = i + 1) begin
             @(negedge CLK);
             $display("fabric(I_top) = 0x%X gold = 0x%X, fabric(T_top) = 0x%X gold = 0x%X",
-                     I_top, I_top_gold, T_top, T_top_gold);
-            if (I_top !== I_top_gold) have_errors = 1'b1;
-            if (T_top !== T_top_gold) have_errors = 1'b1;
+                     I_top[3:0], I_top_gold, T_top[3:0], T_top_gold);
+            if (I_top[3:0] !== I_top_gold) have_errors = 1'b1;
+            if (T_top[3:0] !== T_top_gold) have_errors = 1'b1;
         end
 
         if (have_errors) begin

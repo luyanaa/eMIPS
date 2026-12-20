@@ -7,9 +7,10 @@ Inputs (expected after FABulous GDS hardening):
   - the sky130A PDK SRAM macro views for sram_1rw1r_32_256_8_sky130.
 
 The top wrapper (`Fabric/eFPGA_top.v`) is synthesized with `eFPGA` as a
-blackbox and `BlockRAM_1KB` mapped through `fabulous_sram_macro` to the sky130
-SRAM macro, then placed/routed with LibreLane's Classic flow using explicit
-`MACROS` entries and manual floorplan placement for both hard macros.
+blackbox and each `BlockRAM_1KB` mapped through `fabulous_sram_macro` to a
+sky130 SRAM macro (three instances on the 8x8 fabric), then placed/routed with
+LibreLane's Classic flow using explicit `MACROS` entries and manual floorplan
+placement for all hard macros.
 
 Default stops at `Magic.StreamOut` (GDS/LEF output); pass `--to <STEP>` to stop
 earlier or `--to full` to run the complete Classic flow (DRC/LVS included).
@@ -46,7 +47,6 @@ from run_synth import (
 
 SRAM_MACRO = "sram_1rw1r_32_256_8_sky130"
 EFPGA_MACRO = "eFPGA"
-SRAM_INSTANCE = "Inst_BlockRAM_0.memory_cell.u_macro"
 EFPGA_INSTANCE = "eFPGA_inst"
 
 
@@ -151,8 +151,30 @@ def build_config(
 
     spec = PDK_SPECS[pdk]
     fab_lef, fab_gds, fab_w, fab_h = find_fabric_views(final_views, EFPGA_MACRO)
+    # Fail early if the stitched macro views are from a different fabric size
+    # (for example a stale 4x4 macro against the 8x8 eFPGA_top wrapper).
+    top_text = (FAB_DIR / "eFPGA_top.v").read_text(errors="ignore")
+    lef_text = fab_lef.read_text(errors="ignore")
+    eFPGA_inst = re.search(r"(?s)eFPGA\s+eFPGA_inst\s*\((.*?)\);", top_text)
+    if not eFPGA_inst:
+        raise ValueError("eFPGA_inst instance not found in Fabric/eFPGA_top.v")
+    top_pins = set(re.findall(r"\.(Tile_[A-Za-z0-9_]+)\s*\(", eFPGA_inst.group(1)))
+    missing = sorted(pin for pin in top_pins if f"PIN {pin}" not in lef_text)
+    if missing:
+        raise ValueError(
+            f"stitched fabric LEF {fab_lef} does not match Fabric/eFPGA_top.v: "
+            f"missing {len(missing)} pin(s), e.g. {missing[:3]}. "
+            "Regenerate tile/fabric views with run_gds.sh stitch/all."
+        )
     sram_lef, sram_gds, sram_libs = sky130_sram_views(pdk_dir, work_dir)
     sram_w, sram_h = lef_macro_size(sram_lef, SRAM_MACRO)
+
+    # Derive the SRAM instance names from the generated top wrapper: every
+    # BlockRAM_1KB instance contains `memory_cell.u_macro` after flattening.
+    bram_wrappers = re.findall(r"(?m)^\s*BlockRAM_1KB\s+(\w+)\s*\(", top_text)
+    if not bram_wrappers:
+        raise ValueError("no BlockRAM_1KB instances found in Fabric/eFPGA_top.v")
+    sram_instances = [f"{name}.memory_cell.u_macro" for name in bram_wrappers]
 
     # The stitched eFPGA macro has its config/RAM pins along its left edge, so
     # leave a wide strip on the left for the configuration standard cells.
@@ -162,10 +184,15 @@ def build_config(
     right_margin = 40.0
     margin_y = 30.0
     gap = 100.0
+    sram_gap = 20.0
+    sram_stack_h = len(sram_instances) * sram_h + max(0, len(sram_instances) - 1) * sram_gap
     die_w = math.ceil((left_margin + right_margin + gap + fab_w + sram_w) / 10.0) * 10.0
-    die_h = math.ceil((2 * margin_y + max(fab_h, sram_h)) / 10.0) * 10.0
+    die_h = math.ceil((2 * margin_y + max(fab_h, sram_stack_h)) / 10.0) * 10.0
     fab_loc = [left_margin, margin_y]
-    sram_loc = [left_margin + fab_w + gap, margin_y]
+    sram_locs = [
+        [left_margin + fab_w + gap, margin_y + i * (sram_h + sram_gap)]
+        for i in range(len(sram_instances))
+    ]
 
     files = []
     for name in FABRIC_FILES:
@@ -204,7 +231,7 @@ def build_config(
         # Connect the sky130 SRAM macro's vdd/gnd pins to the VPWR/VGND grid.
         "PDN_CONNECT_MACROS_TO_GRID": True,
         "PDN_MACRO_CONNECTIONS": [
-            "Inst_BlockRAM_0.*u_macro VPWR VGND vdd gnd",
+            "Inst_BlockRAM_.*u_macro VPWR VGND vdd gnd",
         ],
         # OpenROAD PSM cannot physically connect the SRAM macro's dense
         # 0.38-um-wide met3/met4 power ports to the met4/met5 grid (via4 is
@@ -228,7 +255,8 @@ def build_config(
                 "lef": [str(sram_lef.resolve())],
                 "lib": sram_libs,
                 "instances": {
-                    SRAM_INSTANCE: {"location": sram_loc, "orientation": "N"}
+                    name: {"location": loc, "orientation": "N"}
+                    for name, loc in zip(sram_instances, sram_locs)
                 },
             },
         },
@@ -239,7 +267,7 @@ def build_config(
         "fabric_size": [fab_w, fab_h],
         "sram_size": [sram_w, sram_h],
         "fabric_loc": fab_loc,
-        "sram_loc": sram_loc,
+        "sram_locs": sram_locs,
         "fabric_lef": str(fab_lef),
         "fabric_gds": str(fab_gds),
     }
@@ -306,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         "eFPGA_top layout: die "
         f"{info['die_w']:.1f} x {info['die_h']:.1f} um, "
         f"eFPGA {info['fabric_size'][0]:.2f} x {info['fabric_size'][1]:.2f} um @ {info['fabric_loc']}, "
-        f"SRAM {info['sram_size'][0]:.2f} x {info['sram_size'][1]:.2f} um @ {info['sram_loc']}"
+        f"SRAM x{len(info['sram_locs'])} {info['sram_size'][0]:.2f} x {info['sram_size'][1]:.2f} um @ {info['sram_locs']}"
     )
 
     cmd = [
