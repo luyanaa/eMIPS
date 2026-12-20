@@ -1,0 +1,293 @@
+# eMIPS 新板（ULX3S-85F / ECP5）与 ASIC 正确实现研究报告
+
+> 日期：2026-12-21
+> 前置文档：`docs/eMIPS_phaseB_port_report.md`、`docs/eMIPS_open_flow_port_addendum.md`、`docs/eMIPS_open_flow_runbook.md`
+> 范围：不保留原 ML401 / Virtex-4 / ISE 8.2i 流程，只研究当前开源目标：
+> 新板 `ULX3S-85F (LFE5U-85F-6BG381C)` 与开源 ASIC（LibreLane/OpenROAD + sky130 / gf180 / IHP SG13G2）。
+> 本次同时落地了新板 RTL 的输入/复位同步修正（见 §2.3），ASIC 部分为环境实测、RTL 审计与实施路线。
+
+---
+
+## 0. 结论摘要
+
+- **新板约束不需要 `.sdc`**：nextpnr-ecp5 的原生约束是 `rtl/ecp5/top/ulx3s_85f.lpf`（管脚/IO/电平/输入时钟频率 + 异步/复位路径策略）。实测 nextpnr-ecp5 0.11.1 的 `--sdc` 只识别极少命令（`create_clock`、`get_ports`/`get_cells`/`get_nets`/`get_pins`、`set_false_path`），其中 `set_false_path` 当前只打印 `does not do anything(yet)`，也不支持 `set_input_delay`/`set_output_delay`/`set_clock_groups`/`create_generated_clock`；LPF 的 `FREQUENCY` 与 EHXPLLL 参数已经让 nextpnr 自动推导出 50/10 MHz 派生时钟约束（日志 `Derived frequency constraint ...`）。
+- **新板正确性改进已实现**：在 `rtl/ecp5/top/MIPSPL_ECP5.v` 增加
+  1. 按键复位异步置位/同步释放的 reset synchronizer（`reset_sync`）；
+  2. `uart_rx` 与 `sw[3:0]` 的 2-FF 输入同步器（`uart_rx_sync`、`sw_meta/sw_sync`）；
+  3. `ulx3s_85f.lpf` 给 `uart_rx` 增加 `PULLMODE=UP`。
+  验证：Verilator `tdiv` 与完整 UART 下载/回显 `techo` 均 PASS；Yosys+nextpnr 全流程重新通过（新板 noext：**11,735 LUT4 / 9,123 FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` Fmax **80.49 MHz @ 50 MHz**，`TMRCLK` **127.29 MHz @ 10 MHz**）。
+- **ASIC 工具/PDK 已可用但有两个环境坑**：本机有 LibreLane 3.0.14（Nix）+ OpenROAD/OpenSTA/KLayout/Magic/Netgen + CIEL PDK（sky130A/B、gf180mcuA–D、ihp-sg13g2、freepdk45）。需要显式 `--manual-pdk --pdk-root ~/.ciel`（默认 Ciel 会访问网络并被本机 SOCKS 代理缺 `socksio` 卡住）；且现有 PDK `config.tcl` 使用 `CELL_LIBS`，LibreLane 3.0.14 期望 `LIB_SYNTH/LIB_SLOWEST/LIB_FASTEST`，需在配置中补充 `LIB` 映射 + `DEFAULT_CORNER`（见 §3.1）。按该 workaround 已用 LibreLane 自带 `spm` 示例跑到 OpenROAD 布局阶段，验证工具链/PDK 可用。
+- **ASIC PDK/存储选型**：sky130A 生态/IO/Caravel 最成熟，但 SRAM 宏粒度最大只有 2KB（32×512 1RW1R，单个 0.285 mm²）；IHP SG13G2 有 8KB（2048×32，0.261 mm²）/16KB（2048×64）单口宏，32KB SRAM 窗口只需 4 个 2048×32 宏（≈1.04 mm²），面积明显更优；gf180 在本机 CIEL 中的 SRAM 只有 512×8 等小宏（最大 512B/宏，32 位需 4 个并排），暂不适合作为 32KB 主存。**首选 sky130A（生态/Caravel 路线）或 IHP SG13G2（SRAM 密度路线）；ASIC 上必须收缩 SRAM 窗口（建议 32 KB 起步，而不是 ECP5 的 64 KB）**。
+- **ASIC RTL 改造重点**（按当前 Phase B 源码实测）：
+  - ECP5 映射规模：9,123 FF、~12k LUT4（不是早期文档粗估的 2–4k FF，面积估计需按此修正）；
+  - Phase B noext 文件集合仍有 **44 个文件 / 59 个 `initial` 块**（另有 mmldiv64 扩展 6 个），ASIC 必须改为显式复位；
+  - `timer_controller` 仍有 `always@(posedge TMRCLK)`（10 MHz，`rtl/ecp5/tisa/timer_controller.v:426,464`）与 `always@(posedge CLK)`（50 MHz，`:237,258`）跨域共享寄存器且使用阻塞赋值，ASIC 应改为单时钟 + `tmr_tick` CE（或至少显式生成 10MHz 时钟并加 SDC 约束/CDC 评审）；
+  - 存储：boot ROM 128×32（`rtl/ecp5/mem/blockram_br.v`，见 §3.3）改为组合/同步 ROM case；64KB `sram_bridge` 改为 `rtl/mem/sram_macro_wrap.v` + PDK 宏（先缩到 32KB/更小）；32×32 寄存器堆（`registerblock_ICE.v`，32 个监视输出 + 多读口）保留 FF 实现（1024 FF）；`fifo_ICE_fixed` 保持小 FIFO；
+  - 顶层 IO：保留 UART/Timer/GPIO/扩展控制器；ASIC core-only 直接出端口，chip-level 用 sky130/IHP IO pad 或 Caravel/ChipIgnite 用户壳；复位采用与 §2.3 相同的复位同步器；SDC 模板见 §3.4（与 `rtl/asic/constraints/eMIPS_core.sdc`）。
+
+---
+
+## 1. 目标与边界
+
+本报告不再把 legacy ML401 / Virtex-4 / ISE 8.2i PR 流程作为约束条件：
+
+- `eMIPS_Sources/Contraints/*.ucf` / `*.xcf` 只描述 ML401（xc4vlx25-10ff668）的管脚、PR floorplan、bus macro LOC 和旧时钟；不能直接用于 ULX3S，也不是当前 ECP5 或 ASIC 流程的输入，建议不再修改/维护。
+- 当前真正运行的新板流程是 `rtl/ecp5/` + `sim/run_ecp5.sh`（Yosys `synth_ecp5` → nextpnr-ecp5 → ecppack），软件镜像用 `tools/mmchain` 重建。
+- ASIC 目标使用本地 LibreLane/OpenROAD 开源流；当前 `docs/eMIPS_open_flow_port_addendum.md` 已有路线级分析，本报告补充实测环境、约束/宏/时钟/复位/RTL 审计与可执行里程碑。
+
+---
+
+## 2. 新板：ULX3S-85F / ECP5
+
+### 2.1 当前时钟/复位/管脚结构
+
+`rtl/ecp5/top/MIPSPL_ECP5.v` 是 Phase B 顶层，`rtl/ecp5/top/top_dcm_ecp5.v` + `rtl/ecp5/top/pll_50_10.v` 用一个 `EHXPLLL`：
+
+| 信号 | 来源/频率 | 用途 |
+|---|---|---|
+| `clk25` (G2) | ULX3S 25 MHz 晶振 | PLL `CLKIN_IN`；`CLKPER_IN`→`CLKPER` = 25 MHz（`CLK_IN_PER` 在删除 Flash/SystemACE 后实际无消费者，可在 ASIC/后续清理中 tie-off） |
+| `clk50` (`CLKOP`) | 25→50 MHz | `SYSCLK`/`MEMCLK`/`MEMCLK2`/`SRAMCLK`/`SRAMCLK_INT`/`BRAMCLK`/`FLASHCLK`/`USARTCLK`（`top_dcm_ecp5.v:33-40`） |
+| `tmr10` (`CLKOS`) | 25→10 MHz | `TMRCLK`（timer_controller 的计数器域） |
+| `locked` | EHXPLLL LOCK | `DCMLOCK` → `clockmaster` 复位去抖释放 |
+
+- `clockmaster` 由 `SYSCLK` 驱动，产生 `PCLK` 逻辑节拍（**不是时钟**，全设计由 `SYSCLK` 采样 `pclkcnt` 检测边沿；Phase B 已确认无需为板级改 PCLK 架构）。
+- 管脚约束：`rtl/ecp5/top/ulx3s_85f.lpf` 共 16 个 IO bit：`clk25` G2、`btn_reset` R1、`uart_rx` M1、`uart_tx` L4、`sw[3:0]` E8/D8/D7/E7、`led[7:0]` B2/C2/C1/D2/D1/E2/E1/H3；`TRELLIS_IO=16`。
+
+### 2.2 约束格式实测：LPF 是主约束，nextpnr `--sdc` 不足以替代
+
+实测环境：`nextpnr-ecp5`（`nextpnr-0.11.1-80-g1ac57fb2`，`/opt/oss-cad-suite`）。
+
+1. `rtl/ecp5/top/ulx3s_85f.lpf` 已经包含：
+   - `LOCATE COMP` / `IOBUF PORT`：引脚、LVCMOS33、上下拉、驱动；
+   - `FREQUENCY PORT "clk25" 25 MHz;`：输入时钟基准；
+   - `BLOCK RESETPATHS; BLOCK ASYNCPATHS;`：nextpnr 复位/异步路径处理策略。
+2. nextpnr 由 PLL 参数自动派生两个时钟约束（当前日志）：
+   ```text
+   Info: constraining clock net 'clk25' to 25.00 MHz
+   Info: Generating derived timing constraints...
+   Info:     Derived frequency constraint of 50.0 MHz for net SYSCLK
+   Info:     Derived frequency constraint of 10.0 MHz for net mips.mem.mc.TMRCLK
+   ```
+3. `--sdc` 能力边界（help + 二进制字符串 + 实际运行）：
+   - 支持命令只有 `create_clock`、`get_ports`/`get_cells`/`get_nets`/`get_pins`、`set_false_path`；
+   - 传入 `create_clock -name clk25 -period 40 [get_ports clk25]` 能解析，但因 LPF 已约束 `clk25`，日志会重复两次 `constraining clock net 'clk25' ...`（无 error，但冗余）；
+   - `set_false_path -from [get_ports uart_rx] -to [get_ports uart_tx]` 仅警告：
+     `Warning: set_false_path from: uart_rx, to: uart_tx does not do anything(yet).`
+   - 不支持 `set_input_delay`/`set_output_delay`/`set_clock_groups`/`set_multicycle_path`/`create_generated_clock`。
+
+**结论**：
+- 新板继续以 **LPF** 作为唯一约束源（已含 25MHz 输入 + PLL 派生 50/10MHz 频率目标）；不要为了“现代化”强行加一个 nextpnr 不支持的 `.sdc`，也不要从旧 UCF 机械翻译 SDC。
+- 如果未来切到 Vivado 或需要 SDC 的 PnR/STA 工具，再写目标板专用 `.xdc`/`.sdc`；旧 UCF/XCF 不适用。
+- ECP5 的 nextpnr 时序只是相对/近似签核（无真实板级 I/O delay/clock group），当前 50MHz 下 Fmax 80.49 MHz 有约 60% 余量，足够 bring-up，但不能拿 nextpnr 数字当 ASIC/Vivado signoff。
+
+### 2.3 已落地的正确性修正（复位与异步输入同步）
+
+原 Phase B 顶层直接把板级异步信号送进核心：
+
+```verilog
+// 修改前（rtl/ecp5/top/MIPSPL_ECP5.v 原行 270-282）
+assign CLK    = clk25;
+assign RESET  = ~btn_reset;   // 按键直接控制核心复位
+assign RX     = uart_rx;      // 原始 UART RX 直接进 usart receiver
+assign GPIO_OUT = {28'b0, sw}; // 拨码开关直接进 GPIO 读总线
+```
+
+问题：
+- `btn_reset` 为机械按键（无去抖/同步），直接异步控制核心复位；
+- `uart_rx` 未做 2-FF 同步，`uart_rx` 路径直接进入 `usart_controller` 的 start 检测组合逻辑（nextpnr 报告可见 `<async> -> posedge SYSCLK` 路径穿过 `mips.mem.mc.uc.u0.ur.rxstart` 组合链）；
+- `sw[3:0]` 直接在 GPIO 读总线上被采样，任意时刻变化可能造成读路径亚稳态。
+
+修改（`rtl/ecp5/top/MIPSPL_ECP5.v:270-313`）：
+
+- 复位同步器（异步置位、同步释放；`RESET` 保持 active-low 语义）：
+  - `reset_n = ~btn_reset`；`reset_sync` 在 `posedge SYSCLK` 上移入 1，`!reset_n` 异步清零；
+  - `assign RESET = reset_sync[1]`。
+  - 释放后 `clockmaster` 仍会等待 `DCMLOCK` 并做约 `65536` 个 `SYSCLK` 周期（50MHz 下约 1.3ms）去抖计数，保持原上电/复位流程。
+- 2-FF 输入同步器（`SYSCLK` 域，同步复位，复位状态安全值）：
+  - `uart_rx_sync` 复位为 `2'b11`（UART idle mark），输出 `RX = uart_rx_sync[1]`；
+  - `sw_meta`/`sw_sync` 复位为 `4'b0000`，输出 `GPIO_OUT = {28'b0, sw_sync}`；
+  - 寄存器带 `(* ASYNC_REG = "TRUE" *)` 标注，便于后续综合/布局工具识别。
+- `rtl/ecp5/top/ulx3s_85f.lpf`: `uart_rx`（M1）加 `PULLMODE=UP`，避免未接 FTDI 时输入悬空。
+
+> 说明：UART 位周期约 53.76 µs（50MHz USARTCLK / 16x 采样 / 18.6 kbaud 量级），2 个 20ns `SYSCLK` 周期的同步延迟可以忽略；开关为静态配置输入，2 周期延迟同样无影响。
+
+### 2.4 验证结果（修改后重新跑）
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| Verilator `tdiv` | `FAST_DELAY=1 bash sim/run_ecp5_sim.sh tdiv 60` | **PASS**（`TEST PASSED SUCCESSFULLY`，约 43 s wall） |
+| Verilator 完整 UART 下载/回显 `techo` | `bash sim/run_ecp5_boot.sh techo 500` | **PASS**（bootloader `'l'`、50 words 计数/镜像 echo、`techo` I/O，约 52 s wall） |
+| Yosys `synth_ecp5` noext | `bash sim/run_ecp5.sh` | **0 problems**；`11,735 LUT4`、`9,123 TRELLIS_FF`、`33 DP16KD`、`1 EHXPLLL` |
+| nextpnr-ecp5 noext | 同上 | `Total LUT4s: 12,761/83,640 (15%)`，`DFF 9,123`，`DP16KD 33`，`TRELLIS_IO 16`；`SYSCLK`: **80.49 MHz (PASS at 50 MHz)**；`TMRCLK`: **127.29 MHz (PASS at 10 MHz)**；无 warning/error |
+| 产物 | `sim/build/mips_ecp5_phaseb.bit` | 2.0M bitstream（可直接 `openFPGALoader -b ulx3s`） |
+
+（修改前 Phase B 报告基线为 11,934 LUT4 / 9,111 FF / 74.42 MHz @ 50；本次同步逻辑增加 12 个 FF、减少约 200 LUT4，Fmax 因布局变化提升到 80.49 MHz。）
+
+### 2.5 仍未解决/需注意的新板问题
+
+1. **`TMRCLK` 与 `SYSCLK` 跨域**：Phase B 的 `USARTCLK`/`MEMCLK`/... 都与 `SYSCLK` 同一个 50MHz PLL 网络，只有 `TMRCLK`（10MHz）是第二个真实时钟域。`rtl/ecp5/tisa/timer_controller.v` 有 `always@(posedge CLK)`（行 237/258）与 `always@(posedge TMRCLK)`（行 426/464）共享 `control/load*/clr/rst/irq_*` 等寄存器，且全部用阻塞赋值（`=`）——当前 ECP5 上可工作，但严格 CDC/形式化/ASIC 都要改：推荐 **单时钟 + `tmr_tick` CE**（见 §3.2）。nextpnr 目前把 50↔10MHz 路径当同步跨域检查（log 中最大 7.70/6.81 ns），没有 `set_clock_groups`/false-path 支持（实测 SDC false_path 无效），所以不要把 nextpnr 报告当作 CDC 证明。
+2. **复位/异步输入**：修改后仍有 `<async> -> SYSCLK` 首级同步器输入路径是组合/亚稳态边界；属正常同步器结构，但若做形式化/CDC 需加相应约束与白名单。`top_dcm_ecp5.v` 的 `RESET` 端口实际未使用（PLL 复位脚固定 0，靠 `LOCKED_OUT→DCMLOCK` 进入 clockmaster 复位逻辑）；上电若按键未按下，PLL 锁定期间 SYSCLK 不起振，复位同步器/时钟master 等 PLL 锁定后释放，功能上 OK，但 ASIC/更严格复位路径应显式处理（见 §3）。
+3. **数据/控制路径时序**：当前 50MHz 下 SYSCLK 80.49MHz 余量足够；如未来提高频率，优先重构 timer 单时钟和 PCLK→CE，再做流水线/存储端口改造（主报告 §6.8）。
+4. **无运行时 PR**：ECP5 开源流只能静态编入 `EXT=noext|mmldiv64|generated`；原 ML401 的 `PR_VERIFYDESIGN`/`PR_ASSEMBLE`/动态扩展不适用于当前 ECP5 开源流。
+5. **旧 ML401 约束**：`eMIPS_Sources/Contraints` 对 ULX3S/ASIC 无输入作用；不需要为了保留 ISE 流程维护它。
+
+---
+
+## 3. ASIC 实现研究（OpenROAD/LibreLane + 开源 PDK）
+
+### 3.1 本机工具与 PDK 环境实测
+
+| 组件 | 位置/版本 | 说明 |
+|---|---|---|
+| LibreLane | `~/.nix-profile/bin/librelane` → **v3.0.14**（Nix store `/nix/store/...-librelane-3.0.14`） | Python 3.14 CLI，支持 `classic`/`chip`/`optimizing` 等 flow |
+| OpenROAD | Nix store `/nix/store/6qbn5zjnnnyna6md4rsmiqw4y26y8556-openroad-26Q3/bin/openroad`（及 2026-02-17 版本） | 可由 LibreLane 调用 |
+| KLayout / Magic / Netgen | Nix store `klayout-0.30.12`；`/usr/local/bin/magic` 8.3.685；`/usr/local/bin/netgen` 1.5.325 | GDS/DRC/LVS 工具存在；当前登录 PATH 未包含 klayout，但 LibreLane/nix 环境有 |
+| PDK（CIEL，`~/.ciel`） | sky130A/B、gf180mcuA/B/C/D、ihp-sg13g2、freepdk45 | 通过 symlink 指向 `~/.ciel/ciel/...` |
+
+**坑 1：Ciel 默认会访问网络**。本机环境有 `ALL_PROXY=socks5://127.0.0.1:7890` 但没有安装 Python `socksio`，直接 `librelane --smoke-test` 会在 `ciel` 的 `GitHubSession/httpx` 创建时 `ImportError`。应显式使用本地 PDK：
+
+```sh
+librelane --manual-pdk --pdk-root ~/.ciel -p sky130A ...
+```
+
+**坑 2：PDK config.tcl 与 LibreLane 3.0.14 变量名不匹配**。本机 PDK 的 `libs.tech/librelane/config.tcl`（sky130/ihp/gf180 都是）使用：
+
+```tcl
+set ::env(CELL_LIBS) [dict create]
+dict set ::env(CELL_LIBS) "*_tt_025C_1v80" ".../sky130_fd_sc_hd__tt_025C_1v80.lib"
+```
+
+而 LibreLane 3.0.14 的 `librelane/config/pdk_compat.py` 只处理 `LIB_SYNTH`/`LIB_SLOWEST`/`LIB_FASTEST`；实测生成的综合配置里 `LIB={}`、`DEFAULT_CORNER=nom_`，Yosys `dfflibmap` 报：
+
+```text
+ERROR: Missing `-liberty liberty_file' option!
+```
+
+**workaround（已验证）**：在 flow 配置中追加 `LIB` 映射和默认 corner（可用 `-c`/附加 config 文件）：
+
+```yaml
+LIB:
+  "*_tt_025C_1v80":
+    - /home/yanlu/.ciel/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib
+  "*_ss_100C_1v60":
+    - /home/yanlu/.ciel/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__ss_100C_1v60.lib
+  "*_ff_n40C_1v95":
+    - /home/yanlu/.ciel/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__ff_n40C_1v95.lib
+DEFAULT_CORNER: nom_tt_025C_1v80
+```
+
+实测：把 LibreLane 自带 `examples/spm` 复制到 `/tmp/opencode/spm_test`，加上上述 `config_fix.yaml` 后：
+
+- `librelane config.yaml config_fix.yaml --manual-pdk --pdk-root /home/yanlu/.ciel -p sky130A --to Yosys.Synthesis` → **rc=0**（Yosys 综合通过）；
+- 完整 flow 继续通过 Yosys 综合、OpenROAD floorplan/PDN、全局布局阶段，随后在该示例自身配置上报 `DPL-0038 Utilization greater than 100%`（示例配置/面积问题，不是缺 liberty 的工具错误）。说明工具链与 sky130A 可以运行，但需要为真正的 eMIPS 设计配置好面积/存储器/PDK 变量。
+- 其他 PDK 的 `CELL_LIBS` 同样存在，预计需同样处理；正式实施时建议在 repo 中放一个 `rtl/asic/librelane_config.json` 模板或修复本地 PDK config.tcl 的映射（不要直接依赖机器路径时可用 `${PDK_ROOT}` 风格外部配置生成）。
+
+### 3.2 PDK / 存储宏选型（本机 CIEL 实测清单）
+
+| PDK | 标准单元 / IO | 本地可用 SRAM 宏 | 面积/容量特点 | 建议 |
+|---|---|---|---|---|
+| **sky130A/B** | `sky130_fd_sc_hd`；`sky130_fd_io` / `sky130_ef_io` | `sky130_sram_macros`: 1kbyte `1rw1r_32x256_8`、2kbyte `1rw1r_32x512_8`、1kbyte `1rw1r_8x1024_8`，另有多 PVT 库/OpenRAM 模型 | 2KB 宏 LEF `683.1 × 416.54 µm`，lib `area=284538.47 µm²`（≈0.285 mm²）；`1rw1r` 有独立读端口（可只用 port0） | **生态最成熟（Caravel/ChipIgnite/TinyTapeout 生态）**；SRAM 面积大，32KB 需要 16 个 2KB 宏（≈4.55 mm²），主存窗口应缩小或换 PDK |
+| **gf180mcuA–D** | `gf180mcu_fd_sc_mcu7t5v0` / `mcu9t5v0`；`gf180mcu_fd_io` | `gf180mcu_fd_ip_sram`: 仅 `sram64x8`、`128x8`、`256x8`、`512x8`（每宏最大 512B，8-bit 宽） | 32-bit 字需 4 个并排；32KB 需要 64 个宏 | 成本低、面积宽松；**当前 CIEL 安装下不适合大 SRAM 主存**（可用小窗口/逻辑 ROM 或等 OpenRAM 扩充） |
+| **ihp-sg13g2** | `sg13g2_stdcell`；`sg13g2_io` | `sg13g2_sram`: `1P` 单口宏 `256x{16,32,48,64}`、`1024x{8,16,32,64}`、`2048x{32,64}`、`4096x{8,16}` 等（每宏带 BIST/BITMASK 引脚） | `2048x32` LEF `416.64 × 626.70 µm`（≈0.261 mm²，8KB）；`2048x64` ≈0.492 mm²（16KB）；32KB 只需 4×2048x32 ≈1.04 mm² | **SRAM 密度最好**；130nm BiCMOS，PDK 成熟度标注 preview（LibreLane/ORFS 集成推进中） |
+| freepdk45 | 只有 Nangate45/教学库（CIEL 有） | 无实际流片 SRAM 生态 | 只适合学术对比 | 不用于本次流片 |
+
+**建议**：
+- 首次跑通/Signoff 同步选 **sky130A + LibreLane**（文档/IO/Caravel 生态最成熟）；若重点评估面积/功耗或 SRAM 占比大，选 **IHP SG13G2**（SRAM 宏密度高 ~4×）。
+- ASIC 主存先不要照搬 ECP5 的 64KB：`mmldiv64_test2.bin` 约 19.9KB，最小要 32KB 才能直接跑全测试；`tprintf` 约 2.2KB、`techo` 200B。建议把 `sram_bridge` 的 `WORD_ADDR_WIDTH` 参数化：
+  - **32KB**（ASIC 目标，IHP 4×2048×32 或 sky130 16×2KB）；
+  - **8KB/4KB**（核心 bring-up / 快速布局布线验证，sky130 4×2KB 或 IHP 1×2048×32）；
+  - 同步用 `rtl/mem/sram_macro_wrap.v` 的宏接口，替换 `sram_macro_model` 为具体 PDK 宏，并更新 memory map/测试 image 大小。
+- boot ROM（128×32，`sim/models/bram2.hex`）不要用 `$readmemh` + `initial`（见 §3.3），生成 Verilog `case`/常量 ROM 或 1 个最小 ROM mask 逻辑即可（128×32=4096 bits，组合逻辑比 SRAM 宏合适）。
+- `registerblock_ICE.v` 的 32×32 寄存器堆（4 读 + 2 写 + 32 个 `regfileXX` 监视输出）保留寄存器阵列（约 1024 FF）最直接，转 SRAM 宏需要拆分多端口/监视口，不建议首版做。
+- `fifo_ICE_fixed` 只有很小深度，保留 FF 同步 FIFO。
+
+### 3.3 eMIPS Phase B RTL 对 ASIC 的可复用度审计
+
+实测对象：`sim/run_ecp5.sh` 的 noext 文件集合（68 个 Verilog 文件 + 顶层），以及 mmldiv64 静态扩展。
+
+| 项目 | 现状/证据 | ASIC 处理建议 |
+|---|---|---|
+| 内部三态 | Phase B `rtl/ecp5/tisa/` 已把 controller/`tomem`/`tocp0`/`toif/toma/torg/towb` 的内部三态改为显式 mux/OR；Yosys synth_ecp5 `check` 0 problems | 直接复用这些副本作为 ASIC 基础；不要再引用原始 tri-state MIPS 文件 |
+| 板级外设 | Flash/SystemACE 已在 Phase B 移除；`memory_controller` 中相关实例已 tie-off | 可保留 UART/Timer/GPIO/interrupt/extension/PMU/blockram/sram 控制器；ASIC 可进一步简化 |
+| 时钟 | 50MHz 域 (SYSCLK/MEMCLK/.../USARTCLK) + 10MHz `TMRCLK`；`PCLK` 是逻辑数据（非时钟）；`CLK_IN_PER` 已无有效消费者 | 去掉 `EHXPLLL`/`top_dcm_ecp5`，用外部单时钟输入 `clk`；**必须处理 `timer_controller` 的 `TMRCLK` 域（行 426/464 vs 237/258）**：推荐单时钟 50MHz + 5 分频 `tmr_tick` CE 重写两段 `always@(posedge TMRCLK)`（同步将其跨域共享的 `control/load*/clr/rst/irq_*` 迁移到同一时钟；注意原代码使用阻塞赋值 `=`，要改成 `<=` 并加等价性回归）。备选：把 10MHz 做成内部 flop 分频产生的 generated clock，在 SDC 中 `create_generated_clock`，但 CDC/时钟树更复杂，不作为首选 |
+| 复位/初值 | Phase B noext 可综合文件集合中 **44 个文件含 59 个 `initial` 块**（`usart_controller.v` 5、`multiplier.v` 3 等；原始 TISA 51 文件 67 处；mmldiv64 扩展另有 6 处；`rtl/mem/bram_wrap.v`/`sram_macro_wrap.v` 行为模型也有 initial） | 逐个替换为显式复位分支（用统一 async-assert/sync-release reset synchronizer，如 §2.3）或 ROM 常量；`initial` 在 ASIC 综合中被忽略/不可靠，特别是 `clockmaster`、寄存器堆、状态机、UART/timer 必须确保复位后确定态；建议先做机械扫描+锁步 Verilator 回归 |
+| 存储 | `$mem_v2` 4 块：`blockram_br` 128×32 ROM（`INIT_FILE="sim/models/bram2.hex"`）、`sram_bridge` 16K×32=64KB SRAM（`WORD_ADDR_WIDTH=14`，ECP5 占 32 `DP16KD`）、`registerblock_ICE` 32×32 regfile、以及 FIFO 小存储 | boot ROM → 常量/同步 ROM case；SRAM → `sram_macro_wrap` + PDK 宏并缩小到 32KB/8KB；regfile/FIFO → FF；删除所有 `$readmemh` 上电初始化依赖 |
+| IO/顶层 | `MIPSPL_ECP5` 无 inout，全部管脚映射到内部；顶层 16 IO bit | ASIC core-only wrapper：`clk`、`reset_n`、`uart_rx/tx`、`gpio_in[3:0]`/`gpio_out[7:0]` 等直接端口；chip-level 选 sky130 `sky130_fd_io`/IHP `sg13g2_io` 做 padring，或放进 Caravel/ChipIgnite 用户壳（时钟/复位/UART/GPIO 接到 harness）。GPIO/Timer/UART 控制器与 bootloader 可保留 |
+| 代码风格 | 68 文件中 43 处 `casex`、0 `defparam`；有少量隐式 identifier/resize Yosys warning；Verilog-2001 | Yosys 可读，非阻断；建议后续逐步清理 `casex`→`case`/`unique case`、显式 wire、阻塞赋值改非阻塞（尤其 ASIC 单时钟后避免 race），并加 SVA/形式化；不必先整体重写 SystemVerilog |
+| 规模/面积 | ECP5 synth_ecp5 实测 noext：`9,123 TRELLIS_FF`、`12,960` LUT4（占用 15% LFE5U-85F），33 DP16KD（32 个是 64KB SRAM）；**修正早期报告 2–4k FF 的粗估** | ASIC 逻辑核心（不含 SRAM/IO pad）按 ~9k FF + 组合逻辑估计；当前环境尚无 sky130/IHP 的 eMIPS 综合面积，M1 阶段跑一次标准单元综合得到真实 GE/µm² |
+
+### 3.4 ASIC SDC 与约束策略
+
+ASIC 用标准 SDC（LibreLane `PNR_SDC_FILE`/`SIGNOFF_SDC_FILE` 或 ORFS `constraint.sdc`）。在完成 §3.3 的单时钟改造后，模板非常简单（见 `rtl/asic/constraints/eMIPS_core.sdc`）：
+
+```tcl
+# Single 50 MHz core clock; all TISA pipeline/peripheral logic on this clock.
+create_clock -name clk -period 20.000 [get_ports clk]
+set_clock_uncertainty 0.25 [get_clocks clk]
+
+# Board-level asynchronous inputs (reset_n/uart_rx/gpio_in[*]) have 2-FF
+# synchronizers; exclude only the async pad-to-first-synchronizer path.
+set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
+
+# Optional: if timer is kept on a generated 10 MHz clock instead of a CE
+# create_generated_clock -name tmrclk -source [get_ports clk] -divide_by 5 [get_pins u_tmr_div/q_reg/Q]
+# set_clock_groups -asynchronous -group [get_clocks clk] -group [get_clocks tmrclk]
+# Preferred: single clock + tmr_tick CE -> no generated clock / CDC.
+```
+
+说明：
+- UART RX、按键复位、拨码开关是异步输入，必须保留 2-FF 同步器（板级已在 §2.3 实现）；SDC false path 只去掉 pad→首级同步 flop 的同步时序检查，不是不加同步器。
+- 如果保留 Timer 10MHz generated clock：必须 `create_generated_clock` + `set_clock_groups -asynchronous`，并在 CDC 清单里审查 `timer_controller` 所有跨域信号；不如单时钟 + CE 干净（推荐）。
+- LibreLane 自带 `base.sdc`/示例 `impl.sdc` 会自动加 `CLOCK_PORT`/`CLOCK_PERIOD`、`set_input_delay`/`set_output_delay`（由 `IO_DELAY_CONSTRAINT` 控制）、driving cell/load，并带 `set_max_fanout`/`set_max_transition`/`set_max_capacitance`；eMIPS 的 `PNR_SDC_FILE` 可以以它为基础加入上述 false path / 时钟组。`CLOCK_PERIOD` 起步建议用保守的 **40 ns (25 MHz)** 扫描收敛后再试 20 ns (50 MHz)。
+- 若保留异步 UART 输出，`uart_tx` 是内部同步到 clk 后输出，但波特率远低于时钟，可按普通 output delay 约束或 false path（实际由 pad 输出延迟/板级决定）。
+
+### 3.5 建议的 ASIC 实施里程碑（由易到难）
+
+1. **M0：RTL ASIC 清理 + 回归**
+   - 新建 `rtl/asic/` 顶层（复用 `rtl/ecp5/tisa` 无三态副本、`extension0_noext`、`registerblock_ICE`、`fifo_ICE_fixed`），不实例化 `pll_50_10`/`top_dcm_ecp5`；
+   - 单时钟 `clk` + reset synchronizer + UART/SW 输入同步器（可从 §2.3 复制）；
+   - `timer_controller` 单时钟 CE 重构（或 generated clock）；boot ROM → ROM case；`sram_bridge` 参数化并接 `sram_macro_wrap`（先接行为模型，后换 PDK 宏）；删除/改造所有 `initial` 块；
+   - 用现有 Verilator 测试平台（`tdiv`、`techo`、`tprintf`、`mmldiv64_test2`）锁步回归，确保功能不变。
+2. **M1：core-only 综合 + 布局布线冒烟（不接 padring）**
+   - 用 LibreLane `classic`（或 ORFS）在 sky130A 上跑 `eMIPS_asic_top`；配置 `DESIGN_NAME`、`VERILOG_FILES`、`CLOCK_PORT: clk`、`CLOCK_PERIOD`、`PNR_SDC_FILE`/`SIGNOFF_SDC_FILE`，加 §3.1 的 `LIB`/`DEFAULT_CORNER` workaround；
+   - SRAM 窗口先用 8KB 或 32KB 宏/黑盒，避免 64KB 宏阵列导致布局布线爆炸；
+   - 目标：Yosys 综合通过、OpenROAD GPL/CTS/route、STA 报告；检查 DRC/LVS 前可先不生成 GDS。
+3. **M2：宏单元 + IO padring + 全流程签核**
+   - 将 SRAM 宏 LEF/Liberty/GDS 接入（注意 1RW1R 的 port1 不用时 `csb1=1`；IHP 1P 宏配置 BIST/BM 引脚）；
+   - 用 sky130_fd_io/IHP sg13g2_io 或 Caravel/ChipIgnite harness 做 padring；补 SDC 的 IO delay/uncertainty；
+   - 跑 Magic/KLayout DRC、Netgen LVS、OpenSTA（多 PVT corner）、功耗/面积报告；首选 sky130A（生态）或 IHP SG13G2（SRAM 密度）。
+4. **M3（可选研究）：FABulous eFPGA 动态扩展槽**
+   - 按 `docs/eMIPS_open_flow_port_addendum.md` §3.5/Phase 4A：扩展接口缩为 CPU_IF/CFU 风格子集或自定义 tile；fabric ~2–4k LUT4；`EXT_CONFIG` 写帧 + WARMBOOT 重载；先在 Verilator 里跑通，再走 LibreLane/FABulous GDS。这是“运行时动态扩展”的正确现代实现路径，但成本高，晚于静态 M0–M2。
+
+---
+
+## 4. 复现命令与证据文件
+
+```sh
+# 新板（ECP5）验证
+cd /home/yanlu/emips-emips_v1
+FAST_DELAY=1 bash sim/run_ecp5_sim.sh tdiv 60
+bash sim/run_ecp5_boot.sh techo 500
+bash sim/run_ecp5.sh               # 生成 sim/build/mips_ecp5_phaseb.bit
+
+# 约束实验（nextpnr SDC 能力）
+nextpnr-ecp5 --85k --package CABGA381 --speed 6 \
+  --json sim/build/mips_ecp5_phaseb.json \
+  --lpf rtl/ecp5/top/ulx3s_85f.lpf \
+  --sdc /tmp/opencode/test2.sdc --freq 50 --pack-only
+
+# ASIC 环境（本机实测；先解代理/用 manual PDK）
+librelane --manual-pdk --pdk-root ~/.ciel -p sky130A \
+  config.yaml config_fix.yaml --condensed --overwrite
+
+# 检查本机 PDK/宏清单
+ls ~/.ciel/sky130A/libs.ref/ ~/.ciel/sky130A/libs.ref/sky130_sram_macros/{lef,lib,verilog}
+ls ~/.ciel/ihp-sg13g2/libs.ref/ ~/.ciel/ihp-sg13g2/libs.ref/sg13g2_sram/lef
+```
+
+相关源码位置：
+- `rtl/ecp5/top/MIPSPL_ECP5.v:270-313`（复位/输入同步器）、`rtl/ecp5/top/ulx3s_85f.lpf:1-46`（板级约束）；
+- `rtl/ecp5/top/top_dcm_ecp5.v`、`rtl/ecp5/top/pll_50_10.v`（PLL/时钟分配）；
+- `rtl/ecp5/tisa/timer_controller.v:237,258,426,464`（双时钟/阻塞赋值审计点）；
+- `rtl/ecp5/mem/blockram_br.v`、`rtl/ecp5/mem/sram_bridge.v`、`rtl/mem/sram_macro_wrap.v`、`rtl/mem/bram_wrap.v`（存储替换接口）；
+- `scripts/README.md`、`docs/eMIPS_phaseB_port_report.md`、`docs/eMIPS_open_flow_port_addendum.md`（旧流程/路线背景）。

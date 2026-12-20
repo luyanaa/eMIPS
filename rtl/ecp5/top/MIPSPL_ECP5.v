@@ -267,10 +267,42 @@ module MIPSPL_ECP5(
 	wire			TX2_EXT0i;				/* */
 
 
+	/* Board reset: asynchronous assert from the active-high FIRE button,
+	   synchronous release on the 50 MHz core clock (RESET is active low). */
+	wire reset_n = ~btn_reset;
+	(* ASYNC_REG = "TRUE" *) reg [1:0] reset_sync;
+	always @(posedge SYSCLK or negedge reset_n)
+	begin
+		if (reset_n == 1'b0)
+			reset_sync <= 2'b00;
+		else
+			reset_sync <= {reset_sync[0], 1'b1};
+	end
+	assign RESET        = reset_sync[1];
+
+	/* 2-FF input synchronizers for asynchronous board I/O. */
+	(* ASYNC_REG = "TRUE" *) reg [1:0] uart_rx_sync;
+	(* ASYNC_REG = "TRUE" *) reg [3:0] sw_meta;
+	(* ASYNC_REG = "TRUE" *) reg [3:0] sw_sync;
+	always @(posedge SYSCLK)
+	begin
+		if (RESET == 1'b0)
+		begin
+			uart_rx_sync <= 2'b11;
+			sw_meta <= 4'b0000;
+			sw_sync <= 4'b0000;
+		end
+		else
+		begin
+			uart_rx_sync <= {uart_rx_sync[0], uart_rx};
+			sw_meta <= sw;
+			sw_sync <= sw_meta;
+		end
+	end
+
 	assign CLK          = clk25;
 	assign CLK_IN_PER   = clk25;
-	assign RESET        = ~btn_reset;   /* ULX3S FIRE button is active high; core reset is active low */
-	assign RX           = uart_rx;
+	assign RX           = uart_rx_sync[1];
 	assign RX2          = 1'b1;
 	assign BRDY         = 1'b0;
 	assign IRQ_SYSACE   = 1'b0;
@@ -278,7 +310,7 @@ module MIPSPL_ECP5(
 	assign uart_tx      = TX;
 
 	/* Board switches on GPIO low nibble; LEDs on GPIO[15:8] with original tristate polarity. */
-	assign GPIO_OUT     = {28'b0, sw};
+	assign GPIO_OUT     = {28'b0, sw_sync};
 	assign MDATA_OUT    = 32'b0;
 	assign MDATAP_OUT   = 4'b0;
 	assign PDATA_OUT    = 16'b0;

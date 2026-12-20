@@ -2,6 +2,8 @@
 
 > 日期：2026-12-19；范围：`docs/eMIPS_open_flow_runbook.md` 的 Phase B（静态、可上板的 nextpnr-ECP5 版本）。
 > 原则：`eMIPS_Sources/` 保持只读原始快照不变；所有移植/修正 RTL 放在 `rtl/ecp5/`，脚本和仿真平台放在 `sim/`，保留 Microsoft Shared Source 1.0 许可头。
+>
+> **2026-12-21 更新**：顶层新增复位同步器与 `uart_rx`/`sw[3:0]` 2-FF 同步器、LPF `uart_rx` 上拉（见 `rtl/ecp5/top/MIPSPL_ECP5.v:270-313`），重新构建后为 11,735 LUT4 / 9,123 FF / 33 DP16KD / 1 EHXPLLL，`SYSCLK` Fmax 80.49 MHz @ 50 MHz、`TMRCLK` 127.29 MHz @ 10 MHz，`tdiv`/`techo` Verilator 回归通过。新板约束与 ASIC 正确实现研究见 `docs/eMIPS_new_board_asic_implementation_research.md`。
 
 ## 1. 结论与产物
 
