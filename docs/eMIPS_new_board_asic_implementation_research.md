@@ -12,7 +12,7 @@
 > ① Timer 双时钟/阻塞赋值问题已修复：`rtl/ecp5/tisa/timer_controller.v` 改为单时钟 50 MHz + 5 周期 `tmr_tick` CE（10 MHz tick），全部时序逻辑改用非阻塞赋值；原 `TMRCLK` 端口保留但已无任何消费者。ECP5 noext 重新构建为 **11,975 LUT4 / 9,126 TRELLIS_FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` **78.51 MHz @ 50 MHz**（nextpnr 时序报告已无 TMRCLK 时钟域），Verilator `tdiv`/`techo` PASS。
 > ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 FABulous `eFPGA_top`（含 `eFPGA_inst` fabric 实例和 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
 > ③ `rtl/asic/fabulous/` 已从“只含顶层黑盒子集”扩展为完整 FABulous 2.3.1 工程（真实 `Fabric/eFPGA.v` + Tile RTL + 配置逻辑 + bitstream spec + `seq4_counter` 用户设计/测试平台）：`run_rtl_sim.sh` 已完成用户设计综合→bitstream 生成→`SelfWrite` 配置上传 RTL 仿真并 **PASS**（100 周期 golden 对比，连续两次运行产物逐字节一致），并增加 `BlockRAM_1KB` 全字/字节掩码读写仿真 PASS；顶层四 PDK 实验仍使用 `eFPGA_bb.v` 作为 fabric 宏抽象。
-> ④ sky130A 物理硬化第一步完成：FABulous `gen_macro all_tile --optimise no_opt --parallel` 对 7 种已用 tile 全部成功（16m38s wall；每个 tile die 246.1×245.48 µm；KLayout DRC/route DRC/XOR/LVS 均为 0）；本机 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，本地 override 暂时关闭 RCX/SPEF 与 IRDrop；`gen_macro stitch` 与顶层 `eFPGA_top` PnR 正在继续。eMIPS extension adapter/loader 集成仍待后续。
+> ④ sky130A 物理硬化与顶层流程已跑通到 GDS：FABulous `gen_macro all_tile --optimise no_opt --parallel` 对 7 种已用 tile 全部成功（16m38s wall；每个 tile die 246.1×245.48 µm；KLayout DRC/route DRC/XOR/LVS 均为 0）；`gen_macro stitch` 拼装 4×4 `eFPGA`（987.16×984.64 µm，DRC/LVS/XOR=0）；`run_asic_top.py` 已完成 `eFPGA_top` 顶层（die 1660×1050 µm；8,679 标准单元 + 2 macro；route DRC 0、antenna 0、setup/hold violation 0）并输出 38,925,602 B 的 `eFPGA_top.gds`（exit 0，8m54.9s）；硬化网表 gate-level 仿真 PASS。限制：本机 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，本地关闭 RCX/SPEF/IRDrop 且跳过 `STAPostPNR`；`eFPGA` 无 liberty；PSM 对 SRAM macro 密集小电源端口报 470,835 个未连接 shape，当前用 `ERROR_ON_PDN_VIOLATIONS=False` waiver，tapeout 前仍需验证的 power hook/LEF 清理与 DRC/LVS；eMIPS extension adapter/loader 集成仍待后续。详见 §3.6。
 
 ## 0. 结论摘要
 
@@ -287,7 +287,27 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 - 每个 tile 的 `route__drc_errors = 0`、`klayout__drc_error__count = 0`、`design__xor_difference__count = 0`、`design__lvs_error__count = 0`、`flow__errors__count = 0`；
 - Magic DRC 在 KLayout DRC 通过后被 `ConditionalMagicDRC` 跳过；RCX/SPEF 与 IRDrop 被本地 override 关闭（OpenROAD 26Q3 不支持 `set_extraction_rules_file`），且无 post-PnR STA 指标（tile 流程 warning）。
 
-`prepare_pdk_root.py` 可在不联网/不复制 PDK 的前提下为本地 CIEL PDK 建立 `ciel/<family>/versions/<recommended-hash>` 离线 alias；stitched fabric macro 与顶层 `eFPGA_top` PnR/DRC/LVS 结果随后更新。
+`gen_macro stitch` 已于 3m30s 内完成 4×4 fabric 拼装：die **987.16×984.64 µm**，14 个 tile macro 实例（macro 面积 **845,777 µm²**），`eFPGA.gds` **16,985,332 B**、`eFPGA.lef` 122,941 B；`route__drc_errors=0`、`klayout__drc_error__count=0`、`design__xor_difference__count=0`、`design__lvs_error__count=0`、`flow__errors__count=0`。stitch 不启用 SPEF/STA；Magic DRC 指标同样缺失（由 KLayout DRC 通过后跳过）。
+
+`prepare_pdk_root.py` 可在不联网/不复制 PDK 的前提下为本地 CIEL PDK 建立 `ciel/<family>/versions/<recommended-hash>` 离线 alias。
+
+#### sky130A 顶层 `eFPGA_top` PnR/GDS（`run_asic_top.py`）
+
+`run_asic_top.py` 以 sky130A LibreLane Classic 集成配置逻辑 + 硬化 `eFPGA` macro + `sky130_sram_macros` 的 `sram_1rw1r_32_256_8_sky130` macro，已跑通到 `Magic.StreamOut`（最终运行 `build/fabulous_asic_top/runs/RUN_2026-12-21_06-00-45/`，exit 0 / PASS，8m54.9s）：
+
+- 版图 **1660×1050 µm**（die 1,743,000 µm²；core bbox 10.12,10.88..1649.56,1039.04 µm），`eFPGA` @ `[150,30]`（987.16×984.64 µm），SRAM @ `[1237.16,30]`（376.48×446.24 µm）；左侧 150 µm 间隔用于配置逻辑（此前 30 µm 时配置 flop 过挤导致 `DPL-0036`）；
+- 50,538 实例：2 个 macro + 8,679 个标准单元（30,593.1 µm²，stdcell 利用率 0.056）+ 41,857 个 fill；总实例面积 1,626,030 µm²（利用率 0.694）；
+- `route__drc_errors=0`（26→2→1→0，另一次 antenna repair 后再收敛到 0）、`antenna__violating__nets/pins=0`、routed wirelength 157,164 µm、14,875 vias、8 个 antenna diode；
+- mid-PnR STA（`nom_tt_025C_1v80`，40 ns 约束，propagated clock）：setup ws **+18.1065 ns**、hold ws **+0.108927 ns**，setup/hold TNS=0、violations=0；clock skew worst setup +0.566823 ns / hold -0.574421 ns；13 个 max-slew violation、0 max-cap、0 max-fanout；功耗 3.1074 mW（internal 2.72457 mW、switching 0.373298 mW、leakage 9.52862 µW）；
+- `final/gds/eFPGA_top.gds` 38,925,602 B，`final/` 全部视图约 145 MB。
+
+重要限制（均为 bring-up 记录，未签核）：
+
+- 本地 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，因此关闭 RCX/SPEF/IRDrop，并设 `RUN_MCSTA=False` 跳过需要 SPEF 的 `STAPostPNR`；上面的时序是 `OpenROAD.STAMidPNR` 后布线 STA，不是 signoff 提取；`eFPGA` 尚无 liberty，按黑盒处理。
+- CIEL SRAM LEF 的 `m1`..`m4` layer 名由驱动在工作目录副本中映射成 `met1`..`met4`（不改 PDK），否则 OpenROAD 以 `GRT-0029` 丢弃 SRAM pin。
+- OpenROAD PSM 仍报告 **470,835** 个 power-grid violation（VPWR 244,506 / VGND 226,329），集中在 SRAM macro 密集的 0.38 µm 宽 met3/met4 电源端口（via4 宽 0.8 µm 放不进这些条带）；默认 met4-met5 macro 连接报 1001 条 `PDN-0110` warning。驱动通过 `PDN_CONNECT_MACROS_TO_GRID=True`、`PDN_MACRO_CONNECTIONS` 建立 `Inst_BlockRAM_0.*u_macro VPWR VGND vdd gnd` 逻辑连接，并用 `ERROR_ON_PDN_VIOLATIONS=False` 作为 bring-up waiver 使 `Magic.StreamOut` 完成。直接用 1.6 µm 宽 met4 条带跨过 SRAM 会让其交替的 vdd/gnd met4 条带短路，不能作为正式修复；tapeout 前必须做经过验证的 macro power hook / LEF port cleanup 与 LVS。
+- 当前只验证到 `Magic.StreamOut`，KLayout/Magic DRC、XOR、Netgen LVS 和 `--to full` 尚未在本机验证；IHP/GF180 的 tile/stitch/顶层 GDS 也未运行。
+- 硬化网表 gate-level 仿真已通过（约 50.6 s）：在 `Test/seq4_counter_tb.v` 中补上 upstream 模板已有、本工程遗漏的 `` `ifdef GL_SIM `include "force_block.vh" `endif `` 后，`[gl_xinit] 2164 deposits, 0 flop resets, 124 flop deposits` 生效，随后 100 周期 `I_top`/`T_top` 均与 golden 一致（`PASS`）。该测试使用 `/tmp/opencode/fab_gds_sky/proj` 临时工程中的 `Fabric/sram_macro_behav.v`、PDK 单元模型、硬化 `eFPGA.nl.v` 与 tile netlist；仓库内 `run_rtl_sim.sh` 仍覆盖 RTL 流程。
 
 ---
 

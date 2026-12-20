@@ -1,9 +1,9 @@
 # eMIPS + FABulous eFPGA: interface mapping and M3 integration design
 
-Status: design memo / pass-2 planning (2026-12-21).  This captures the
-interface facts and architecture decisions for turning the FABulous bring-up
-project in `rtl/asic/fabulous/` into a complete eMIPS ASIC prototype with a
-runtime-reconfigurable extension slot.
+Status: design memo / pass-2 planning + sky130A bring-up results (2026-12-21).
+This captures the interface facts and architecture decisions for turning the
+FABulous bring-up project in `rtl/asic/fabulous/` into a complete eMIPS ASIC
+prototype with a runtime-reconfigurable extension slot.
 
 ## 1. Current bring-up baseline
 
@@ -15,12 +15,24 @@ runtime-reconfigurable extension slot.
   `nextpnr-generic --uarch fabulous` and `bit_gen`, then uploads the real
   bitstream via `SelfWriteStrobe/SelfWriteData` in Icarus Verilog and checks
   100 cycles against a golden model (PASS).  Repeated runs are byte-identical.
+  Gate-level simulation of the hardened tile/fabric netlists also passes
+  (`PASS` for 100 cycles; 50.6 s) after including the generated
+  `force_block.vh` X-init in `Test/seq4_counter_tb.v` under `GL_SIM`
+  (2,164 net deposits + 124 flop Q deposits; the test used the temporary
+  FABulous project sandbox with `sram_macro_behav.v`).
 - `run_synth.py` synthesizes `eFPGA_top` (with `eFPGA` abstracted by
   `eFPGA_bb.v`) and the SRAM macro wrapper on sky130A, ihp-sg13g2,
   ihp-sg13cmos5l and gf180mcuD (all four pass LibreLane `Yosys.Synthesis`).
-- Physical tile/fabric hardening is being brought up with FABulous
-  `gen_macro tile/all_tile` + `gen_macro stitch` on sky130A (see the
-  `gds_override_sky130.yaml` notes for local LibreLane/OpenROAD quirks).
+- sky130A tile hardening (all 7 used tile types) and `gen_macro stitch`
+  (4x4 `eFPGA` macro 987.16 x 984.64 um) completed with DRC/LVS/XOR = 0.
+  `run_asic_top.py` completed `eFPGA_top` through `Magic.StreamOut`: die
+  1660 x 1050 um, 8,679 standard cells (30,593.1 um^2) + 2 macros, route DRC
+  0, antenna 0, setup/hold violations 0 (mid-PnR STA +18.1065 ns / +0.108927
+  ns), 13 max-slew violations; final GDS 38,925,602 B.  Bring-up caveats:
+  RCX/SPEF/IRDrop and `STAPostPNR` are disabled locally, the fabric has no
+  liberty model, and PSM still reports 470,835 unconnected SRAM macro power
+  shapes (waived via `ERROR_ON_PDN_VIOLATIONS=False`; see the research report
+  §3.6 for details and the required tapeout fix).
 
 ## 2. Why the stock fabric boundary cannot carry extension0 directly
 
@@ -130,11 +142,13 @@ Why this shape:
   The 558-bit extension0 still cannot be exposed pin-for-pin without custom
   tiles.
 
-Recommended next milestone: finish sky130A tile + stitched-fabric GDS on the
-existing 4x4 seed, then scale the checked-in project to 8x8 (or 8x4 first if
+Recommended next milestone: scale the checked-in project to 8x8 (or 8x4 first if
 GDS run time is limiting), add the RAM_IO re-exposal and bridge/MMIO blocks,
 and run full-fabric Verilator tests (bitstream load, counter/mmldiv-like
-extension, unload/reload a second frame/bitstream).
+extension, unload/reload a second frame/bitstream).  In parallel, close the
+sky130A top-level signoff gaps (verified SRAM power hook, fabric timing model,
+RCX/SPEF STA, DRC/XOR/LVS) rather than treating the 4x4 `Magic.StreamOut` GDS
+as a tapeout result.
 
 ## 5. Known risks / deferred work
 
@@ -145,12 +159,22 @@ extension, unload/reload a second frame/bitstream).
 - GF180 BlockRAM wrapper is a 4-macro single-port fallback (write priority);
   a true 1RW1R replacement or RAM_IO redesign is needed if GF180 is a primary
   tapeout target.
-- Local OpenROAD 26Q3 lacks `set_extraction_rules_file`; sky130 tile GDS runs
-  with RCX/SPEF and IRDrop disabled (`gds_override_sky130.yaml`).  Align the
-  Nix LibreLane/OpenROAD versions or add an RCX-capable tool for signoff.
+- Local OpenROAD 26Q3 lacks `set_extraction_rules_file`; sky130 tile/stitch
+  runs have RCX/SPEF and IRDrop disabled (`gds_override_sky130.yaml`), and the
+  top-level flow additionally skips `STAPostPNR` via `RUN_MCSTA=False`.  Align
+  the Nix LibreLane/OpenROAD versions or add an RCX-capable tool for signoff.
 - Fabric macro timing views from FABulous tile flows are not a full liberty
-  model; top-level STA needs a macro timing abstraction or characterised
-  fabric LIB before signoff.
+  model; the top-level `eFPGA` macro is black-boxed during PnR/STA, and SRAM
+  macro timing is only included through its CIEL liberty view.
+- Top-level sky130A `run_asic_top.py` currently reaches `Magic.StreamOut` only.
+  OpenROAD PSM reports 470,835 unconnected power-grid shapes in the SRAM
+  macro's dense 0.38-um met3/met4 ports; the flow uses
+  `ERROR_ON_PDN_VIOLATIONS=False` as an explicit bring-up waiver.  A verified
+  macro power hook / LEF port cleanup and LVS are required before tapeout;
+  adding wide met4 stripes over the SRAM macro shorts alternating vdd/gnd
+  stripes and must not be used.
+- KLayout/Magic DRC, XOR, Netgen LVS, `--to full`, and IHP/GF180 full
+  tile/stitch/top GDS flows have not been validated locally.
 - Licensing: eMIPS-derived RTL remains Microsoft Shared Source 1.0;
   generated FABulous project sources are from the Apache-2.0 FABulous 2.3.1
   template (see `rtl/asic/fabulous/README.md`).

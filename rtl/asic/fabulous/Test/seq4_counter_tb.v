@@ -57,6 +57,13 @@ module seq4_counter_tb ();
     reg [2047:0] bitstream_hex_arg;
     reg [2047:0] output_waveform_arg;
 
+    // Gate-level only: the hardened fabric powers up X-pessimistic. The
+    // generated force_block.vh deposits 0 onto every still-X fabric net and
+    // clears sky130 flip-flop outputs once config_done is high.
+`ifdef GL_SIM
+    `include "force_block.vh"
+`endif
+
     initial begin
         if ($value$plusargs("output_waveform=%s", output_waveform_arg)) begin
             $dumpfile(output_waveform_arg);

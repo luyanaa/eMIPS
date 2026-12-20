@@ -152,8 +152,13 @@ tasks:
     desc: Copy Verilog fabric files to build directory
     deps: [mkdir-build]
     cmds:
-      - find "{{.FAB_PROJ_ROOT}}/Tile/" -name '*.v' -type f -exec cp {} {{.FABRIC_FILES_DIR}}/ \;
-      - find "{{.FAB_PROJ_ROOT}}/Fabric/" -name '*.v' -type f -exec cp {} {{.FABRIC_FILES_DIR}}/ \;
+      # Clear stale files and exclude generated GDS views under */macro/*
+      # (Fabric/macro/final_views/nl/eFPGA.nl.v, Tile/*/macro/) so hardened
+      # netlists are not compiled alongside the RTL fabric modules.
+      - rm -rf {{.FABRIC_FILES_DIR}}
+      - mkdir -p {{.FABRIC_FILES_DIR}}
+      - find "{{.FAB_PROJ_ROOT}}/Tile/" -name '*.v' -type f ! -path '*/macro/*' -exec cp {} {{.FABRIC_FILES_DIR}}/ \;
+      - find "{{.FAB_PROJ_ROOT}}/Fabric/" -name '*.v' -type f ! -path '*/macro/*' -exec cp {} {{.FABRIC_FILES_DIR}}/ \;
       - cp "{{.FAB_PROJ_ROOT}}/wrappers/sram_macro_behav.v" {{.FABRIC_FILES_DIR}}/
 
   run-simulation:

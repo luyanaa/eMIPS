@@ -40,7 +40,11 @@ the larger-fabric trade-offs and eMIPS interface constraints are in
 RTL simulation uses the real fabric RTL + generated bitstream upload through
 `SelfWriteData`/`SelfWriteStrobe`; the SRAM macro inside `BlockRAM_1KB` is
 replaced by `wrappers/sram_macro_behav.v` for RTL simulation only.  The
-blackbox interface `eFPGA_bb.v` is never used by the RTL flow.
+blackbox interface `eFPGA_bb.v` is never used by the RTL flow.  `Test/Taskfile.yml`
+`copy-files` clears its build directory and excludes generated GDS views under
+`*/macro/*` (for example `Fabric/macro/final_views/nl/eFPGA.nl.v` and
+`Tile/*/macro/`), so hardened netlists from the GDS flow are not compiled
+alongside the RTL fabric modules.
 
 ## RTL compile + simulation (real fabric, bitstream upload)
 
@@ -111,7 +115,7 @@ The macro adapters are:
   require a write and independent read through the same port pair on GF180).
 - `wrappers/sram_macro_behav.v`: behavioural model for RTL simulation only.
 
-## FABulous GDS hardening (sky130A bring-up, in progress)
+## FABulous GDS hardening (sky130A bring-up: tile/stitch/top PnR complete)
 
 FABulous 2.3.1's tile/fabric GDS flow uses its LibreLane plugin
 (`librelane_plugin_fabulous`) with the checked-in `Fabric/gds_config.yaml`,
@@ -139,8 +143,13 @@ rationale in `gds_override_sky130.yaml` and `prepare_pdk_root.py`):
   XOR difference = 0 and LVS error = 0.  Standard-cell areas (um^2):
   `LUT4AB` 22,754.3, `RAM_IO` 15,557.4, `W_IO` 6,388.63,
   `N_term_single` 2,143.31, `S_term_single` 2,149.56,
-  `N_term_RAM_IO` / `S_term_RAM_IO` 1,983.15.  `gen_macro stitch` then
-  assembles the 4x4 fabric macro from these tile views.
+  `N_term_RAM_IO` / `S_term_RAM_IO` 1,983.15.
+- `gen_macro stitch` then assembled the 4x4 fabric macro in **3m30s wall**:
+  die 987.16 x 984.64 um, 14 placed tile macros (845,777 um^2 macro area),
+  GDS `eFPGA.gds` 16,985,332 B, LEF `eFPGA.lef` 122,941 B, route DRC = 0,
+  KLayout DRC = 0, XOR difference = 0, LVS error = 0, flow errors = 0.  The
+  stitched `eFPGA` macro views (LEF/GDS/nl/vh/def/metrics) are written under
+  `Fabric/macro/final_views/` (gitignored; used by `run_asic_top.py`).
 
 ```sh
 # example local setup (run from repo root)
@@ -159,22 +168,102 @@ The generated macro/fabric views land under `Tile/*/macro/` and
 `Fabric/macro/` (gitignored); `gen_macro stitch` writes the stitched `eFPGA`
 macro final views there for the top-level `eFPGA_top` ASIC flow.
 
+### Top-level `eFPGA_top` ASIC flow (`run_asic_top.py`)
+
+`run_asic_top.py` runs sky130A LibreLane Classic on `eFPGA_top` with explicit
+`MACROS` entries for the stitched `eFPGA` macro (`Fabric/macro/final_views`)
+and the sky130 1KB SRAM macro, manual macro placement, and the configuration
+logic standard cells.  It stops at `Magic.StreamOut` by default.
+
+The bring-up layout is **1660 x 1050 um** (die 1,743,000 um^2, core
+10.12/10.88..1649.56/1039.04 um): stitched `eFPGA` is placed at
+`[150, 30] um` (987.16 x 984.64 um), sky130 SRAM at `[1237.16, 30] um`
+(376.48 x 446.24 um), with a 150 um left strip for the configuration flops
+(plus 100 um macro gap and 30 um vertical margin).  The complete run from
+synthesis through detailed routing and `Magic.StreamOut` takes about
+**8-9 minutes** (8m54.9s wall, exit code 0,
+`PASS`) and produced (run
+`build/fabulous_asic_top/runs/RUN_2026-12-21_06-00-45`) the final views under
+that run's `final/`:
+
+- 50,538 instances: 2 macros + 8,679 standard cells (30,593.1 um^2;
+  0.056 stdcell utilization) + 41,857 fill cells; total instance area
+  1,626,030 um^2 (0.694 utilization);
+- `route__drc_errors = 0` (after 26 -> 2 -> 1 -> 0 repair iterations; a second
+  antenna-repair pass also closed to 0), 0 antenna-violating nets/pins,
+  157,164 um routed wirelength, 14,875 vias, 8 antenna diodes;
+- mid-PnR STA at `nom_tt_025C_1v80` (clock period 40 ns, propagated): setup
+  worst slack **+18.1065 ns**, hold worst slack **+0.108927 ns**, setup/hold
+  TNS 0 and 0 violations; clock skew worst setup +0.566823 ns / hold
+  -0.574421 ns; 13 max-slew violations, 0 max-cap and 0 max-fanout violations;
+- power estimate 3.1074 mW total (2.72457 mW internal, 0.373298 mW switching,
+  9.52862 uW leakage); final `eFPGA_top.gds` is 38,925,602 B and the complete
+  `final/` view directory is ~145 MB.
+
+Local flow caveats / waivers (all recorded in `run_asic_top.py` and the
+research report):
+
+- Local Nix OpenROAD 26Q3 lacks `set_extraction_rules_file`, so RCX/SPEF and
+  IRDrop are disabled (`RUN_SPEF_EXTRACTION=False`, `RUN_IRDROP_REPORT=False`)
+  and `RUN_MCSTA=False` skips `STAPostPNR` (which requires a SPEF).  Timing
+  numbers above therefore come from step 43 `OpenROAD.STAMidPNR` post-route
+  STA, not signoff extraction.
+- The `eFPGA` macro has no liberty model yet and is black-boxed for timing.
+- OpenROAD PSM reports **470,835 power-grid violations** (VPWR 244,506 /
+  VGND 226,329), concentrated in the sky130 SRAM macro's dense 0.38-um-wide
+  met3/met4 power ports: the default met4-met5 macro connection cannot fit a
+  via4 (0.8 um) on those stripes.  `PDN_CONNECT_MACROS_TO_GRID` and
+  `PDN_MACRO_CONNECTIONS` (`Inst_BlockRAM_0.*u_macro VPWR VGND vdd gnd`) hook
+  the logical nets, and `ERROR_ON_PDN_VIOLATIONS=False` records a bring-up
+  waiver so `Magic.StreamOut` completes; `PDN-0110` warnings (1001 reported,
+  capped) remain.  A verified SRAM power hook / LEF-port cleanup and LVS are
+  still required before tapeout.  (Trying wide met4 macro stripes to force
+  physical connectivity is unsafe: the SRAM's dense alternating vdd/gnd met4
+  stripes would short VPWR to VGND.)
+- `eFPGA_top` is only taken to `Magic.StreamOut`; KLayout/Magic DRC, XOR and
+  Netgen LVS are not run/validated in this local setup, and `--to full` has
+  not been attempted.  The driver also sanitizes the CIEL
+  `sram_1rw1r_32_256_8_sky130` LEF's legacy `m1`..`m4` layer names to
+  `met1`..`met4` in a work-dir copy (otherwise OpenROAD drops the SRAM pins
+  with `GRT-0029`); the installed PDK is untouched.  Magic also logs
+  legacy-layer warnings while reading/copying the embedded SRAM GDS cells;
+  `Magic.StreamOut` completes, but the merged SRAM geometry still needs
+  verification in a full DRC/LVS flow.
+- `Quality of results` is a bring-up PnR/GDS result, not signoff: SRAM `vdd`/
+  `gnd` power-grid connectivity, macro timing and DRC/LVS signoff remain open.
+
 ## Status / next steps toward a complete ASIC eFPGA
 
 Verified in this pass:
 
 1. Real FABulous fabric RTL + configuration logic + SRAM macro wrapper are
-   checked in and RTL simulation passes with bitstream upload.
+   checked in and RTL simulation passes with bitstream upload; the
+   BlockRAM simulation also passes.
 2. Four-PDK top/SRAM synthesis via LibreLane passes (see the research report
    §3.6 for the current cell/area/macro table).
+3. sky130A `gen_macro all_tile` hardened all 7 used tile types and
+   `gen_macro stitch` assembled the 4x4 `eFPGA` macro with DRC/LVS/XOR = 0.
+4. `run_asic_top.py` now completes the sky130A `eFPGA_top` flow through
+   `Magic.StreamOut` (GDS produced; route DRC 0, antenna 0, setup/hold
+   violations 0), with the bring-up PSM/RCX/STA caveats listed above.
+5. Gate-level simulation against the hardened tile/fabric netlists passes
+   after fixing `Test/seq4_counter_tb.v` to include the generated
+   `force_block.vh` under `GL_SIM` (upstream FABulous template does this;
+   ours had omitted the include, so `$deposit` X-init never ran):
+   `[gl_xinit] 2164 deposits, 0 flop resets, 124 flop deposits`, then all 100
+   cycles match golden (`PASS: fabric matched golden model for 100 cycles`;
+   50.6 s wall).  This uses the temporary FABulous project sandbox with
+   `Fabric/sram_macro_behav.v`, PDK cell models and hardened `eFPGA.nl.v` +
+   tile netlists; `run_rtl_sim.sh` remains the checked-in RTL path.
 
 Still open (next passes):
 
-1. **Fabric physical hardening**: run FABulous `gen_macro tile` for all used
-   tile types and `gen_macro stitch` on the target PDK(s), then integrate the
-   hardened `eFPGA` macro (with SRAM macro LEF/LIB/GDS views) into the
-   top-level floorplan/PDN/route/STA/DRC/LVS flow.  The current `run_synth.py`
-   intentionally blackboxes `eFPGA` for top-level wrapper synthesis only.
+1. **Top-level signoff hardening**: replace the SRAM macro power-grid waiver
+   with a verified physical hook/LEF cleanup (and re-enable
+   `ERROR_ON_PDN_VIOLATIONS`), add a fabric macro liberty/timing model, align
+   OpenROAD/LibreLane for RCX/SPEF + post-PnR STA, and run Magic/KLayout
+   DRC, XOR and Netgen LVS to full GDS signoff.  Only sky130A top PnR/GDS has
+   been attempted; IHP/GF180 full tile/stitch/top flows are still open.
 2. **Scale the fabric and integration**: the 4x4 seed is a bring-up vehicle
    (32 LUT4, 4 IO bits).  eMIPS' extension0 interface is 558 bits and cannot
    map directly onto stock `W_IO`/`RAM_IO`; the concrete M3 path is a hard
