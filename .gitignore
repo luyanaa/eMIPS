@@ -11,3 +11,22 @@ __pycache__/
 *.swp
 .DS_Store
 sim/models/bram2.hex
+.slim/deepwork/
+
+# FABulous generated outputs under rtl/asic/fabulous
+rtl/asic/fabulous/Test/build/
+rtl/asic/fabulous/user_design/*.json
+rtl/asic/fabulous/user_design/*.fasm
+rtl/asic/fabulous/user_design/*.bin
+rtl/asic/fabulous/user_design/*.vh
+rtl/asic/fabulous/user_design/*.vhd
+rtl/asic/fabulous/user_design/*.csv
+rtl/asic/fabulous/user_design/*_npnr_log.txt
+rtl/asic/fabulous/Tile/**/*.json
+rtl/asic/fabulous/.FABulous/.fabulous_history
+rtl/asic/fabulous/.FABulous/bitStreamSpec.csv
+rtl/asic/fabulous/.FABulous/placement_estimate.txt
+rtl/asic/fabulous/eFPGA_geometry.csv
+rtl/asic/fabulous/Fabric/macro/
+rtl/asic/fabulous/Tile/**/macro/
+rtl/asic/fabulous/gds/

@@ -24,13 +24,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
-FAB_DIR = HERE / "fabric_top"
+FAB_DIR = HERE / "Fabric"
 WRAPPER_DIR = HERE / "wrappers"
 
+BLACKBOX_FILE = HERE / "eFPGA_bb.v"
 FABRIC_FILES = (
     "models_pack.v",
     "eFPGA_top.v",
-    "eFPGA_bb.v",
     "eFPGA_Config.v",
     "Frame_Data_Reg.v",
     "Frame_Select.v",
@@ -90,7 +90,7 @@ PDK_SPECS = {
             "*_ss_125C_4v50": "gf180mcu_fd_sc_mcu7t5v0__ss_125C_4v50.lib",
         },
         "default_corner": "nom_tt_025C_5v00",
-        "latch_map": FAB_DIR / "gf180mcuD_latchmap.v",
+        "latch_map": HERE / "Tile" / "include" / "gf180mcuD_latchmap.v",
     },
 }
 
@@ -124,7 +124,13 @@ def make_pdk_root(work_dir: Path, pdk_dirs: dict[str, Path]) -> Path:
 
 def build_config(pdk: str, pdk_dir: Path) -> dict:
     spec = PDK_SPECS[pdk]
-    files = [str((FAB_DIR / name).resolve()) for name in FABRIC_FILES]
+    files = []
+    for name in FABRIC_FILES:
+        files.append(str((FAB_DIR / name).resolve()))
+        if name == "eFPGA_top.v":
+            # Keep the blackbox declaration next to the top wrapper, matching
+            # the earlier experiment's stable Yosys/ABC file order.
+            files.append(str(BLACKBOX_FILE.resolve()))
     files.append(str((WRAPPER_DIR / spec["wrapper"]).resolve()))
 
     lib_base = pdk_dir / "libs.ref" / spec["lib_dir"] / "lib"

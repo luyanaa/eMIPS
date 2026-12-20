@@ -10,7 +10,8 @@
 
 > **后续进展（2026-12-21 更新）**：
 > ① Timer 双时钟/阻塞赋值问题已修复：`rtl/ecp5/tisa/timer_controller.v` 改为单时钟 50 MHz + 5 周期 `tmr_tick` CE（10 MHz tick），全部时序逻辑改用非阻塞赋值；原 `TMRCLK` 端口保留但已无任何消费者。ECP5 noext 重新构建为 **11,975 LUT4 / 9,126 TRELLIS_FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` **78.51 MHz @ 50 MHz**（nextpnr 时序报告已无 TMRCLK 时钟域），Verilator `tdiv`/`techo` PASS。
-> ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 FABulous `eFPGA_top`（含 `eFPGA_inst` 黑盒 fabric 实例和 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
+> ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 FABulous `eFPGA_top`（含 `eFPGA_inst` fabric 实例和 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
+> ③ `rtl/asic/fabulous/` 已从“只含顶层黑盒子集”扩展为完整 FABulous 2.3.1 工程（真实 `Fabric/eFPGA.v` + Tile RTL + 配置逻辑 + bitstream spec + `seq4_counter` 用户设计/测试平台）：`run_rtl_sim.sh` 已完成用户设计综合→bitstream 生成→`SelfWrite` 配置上传 RTL 仿真并 **PASS**（100 周期 golden 对比，连续两次运行产物逐字节一致）；顶层四 PDK 实验仍使用 `eFPGA_bb.v` 作为待硬化的 fabric 宏抽象。tile/fabric GDS 硬化与 eMIPS extension 集成仍待后续 pass。
 
 ## 0. 结论摘要
 
@@ -265,7 +266,7 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 
 ### 3.6 FABulous 四 PDK top/实例/SRAM 初步实验（已落地）
 
-`rtl/asic/fabulous/` 实现了第一版 ASIC 侧实验（详见该目录 `README.md`）：用 FABulous 2.3.1 生成很小的 4×4 fabric 的 `eFPGA_top`，其中含 `eFPGA_inst` fabric 实例（以 `eFPGA_bb.v` 黑盒抽象表示，真正的 tile/fabric GDS 硬化留待后续）和一个 `BlockRAM_1KB`；BlockRAM 的 `fabulous_sram_macro` 端口按 PDK 适配到真实 SRAM macro，并在四个 PDK 上完成 LibreLane `Yosys.Synthesis`：
+`rtl/asic/fabulous/` 现在是完整的 FABulous 2.3.1 4×4 bring-up 工程（详见该目录 `README.md`）：真实生成的全 fabric RTL（`Fabric/eFPGA.v`，993 行，包含 `W_IO`/`LUT4AB`/`RAM_IO`/N/S term tiles、switch matrix 与 config memory）、`eFPGA_top` 配置封装、`BlockRAM_1KB`、bitstream spec、以及 `seq4_counter` 用户设计和测试平台均已入库。RTL 流程（`run_rtl_sim.sh`）把用户设计综合到 `json/fasm/bin/hex`（38 cells、nextpnr-generic 正常结束、984 B bitstream），再经 `SelfWriteStrobe/SelfWriteData` 上传 bitstream 并运行 RTL 仿真，100 周期与 golden 模型一致（`PASS`）；两次全流程产物哈希完全相同。顶层四 PDK 综合实验仍以 `eFPGA_bb.v` 作为待硬化 fabric 宏的抽象，`BlockRAM_1KB` 的 `fabulous_sram_macro` 端口按 PDK 适配到真实 SRAM macro，并在四个 PDK 上完成 LibreLane `Yosys.Synthesis`：
 
 | PDK | Yosys 单元总数（含宏黑盒） | Yosys 标准单元面积 (µm²) | 实例化宏 | 备注 |
 |---|---|---|---|---|
@@ -274,7 +275,7 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 | `ihp-sg13cmos5l` | 2,174（纯标准单元 2,172） | 36,309.09 | `eFPGA`×1 黑盒, `RM_IHPSG13_2P_256x32_c2_bm_bist`×1 | 同上（同名 2P 宏） |
 | `gf180mcuD` | 1,855（纯标准单元 1,850） | 54,162.17 | `eFPGA`×1 黑盒, `gf180mcu_fd_ip_sram__sram256x8m8wm1`×4 | 无 1RW1R 宏，4×256×8 单口 fallback（写优先，非真 1RW1R） |
 
-四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py` 重现（默认写 `build/fabulous_pdk/`）。
+四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py` 重现（默认写 `build/fabulous_pdk/`）；RTL 编译/bitstream/仿真用 `rtl/asic/fabulous/run_rtl_sim.sh`（需要 FABulous 2.3.1 CLI、`task`、`bit_gen`、Yosys/nextpnr-generic/iverilog）。后续仍需完成 tile/fabric GDS 硬化、fabric 扩规模与 eMIPS extension-slot adapter/loader 集成。
 
 ---
 

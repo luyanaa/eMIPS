@@ -6,14 +6,19 @@ are the ECP5 board port in `rtl/ecp5/` and the simulation/test setup in `sim/`
 (see `docs/eMIPS_phaseB_port_report.md` and
 `docs/eMIPS_new_board_asic_implementation_research.md`).
 
-## FABulous eFPGA top experiment (`rtl/asic/fabulous/`)
+## FABulous eFPGA project (`rtl/asic/fabulous/`)
 
-An initial FABulous-based ASIC experiment is in `rtl/asic/fabulous/`: a tiny
-4×4 FABulous eFPGA top (`eFPGA_top`) with its `eFPGA_inst` fabric blackbox
-instance and a `BlockRAM_1KB` SRAM wrapper is synthesized on `sky130A`,
-`ihp-sg13g2`, `ihp-sg13cmos5l` and `gf180mcuD` via LibreLane.  See
-`rtl/asic/fabulous/README.md` and run `rtl/asic/fabulous/run_synth.py` to
-reproduce.  Runtime PR / tile GDS hardening remains a later step.
+`rtl/asic/fabulous/` is now a self-contained FABulous 2.3.1 project on the
+tiny 4x4 bring-up fabric (4 LUT4AB = 32 LUT4 + 32 FF, 1x BlockRAM_1KB via
+`fabulous_sram_macro`, 4 user IO bits).  Full generated fabric RTL, tile RTL,
+configuration logic, bitstream spec, a matching `seq4_counter` user design
+and testbench are checked in.  `rtl/asic/fabulous/run_rtl_sim.sh` compiles the
+design to a real bitstream and runs the SelfWrite upload RTL simulation
+(PASS).  `rtl/asic/fabulous/run_synth.py` keeps the four-PDK LibreLane top
+synthesis experiment using the `eFPGA_bb.v` macro blackbox and per-PDK SRAM
+wrappers (`sky130A`, `ihp-sg13g2`, `ihp-sg13cmos5l`, `gf180mcuD`).  See
+`rtl/asic/fabulous/README.md`.  Tile/fabric GDS hardening, scale-up and
+eMIPS extension-slot integration remain next steps.
 
 ## Planned direction
 
