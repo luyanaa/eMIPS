@@ -8,6 +8,10 @@
 
 ---
 
+> **后续进展（2026-12-21 更新）**：
+> ① Timer 双时钟/阻塞赋值问题已修复：`rtl/ecp5/tisa/timer_controller.v` 改为单时钟 50 MHz + 5 周期 `tmr_tick` CE（10 MHz tick），全部时序逻辑改用非阻塞赋值；原 `TMRCLK` 端口保留但已无任何消费者。ECP5 noext 重新构建为 **11,975 LUT4 / 9,126 TRELLIS_FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` **78.51 MHz @ 50 MHz**（nextpnr 时序报告已无 TMRCLK 时钟域），Verilator `tdiv`/`techo` PASS。
+> ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 FABulous `eFPGA_top`（含 `eFPGA_inst` 黑盒 fabric 实例和 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
+
 ## 0. 结论摘要
 
 - **新板约束不需要 `.sdc`**：nextpnr-ecp5 的原生约束是 `rtl/ecp5/top/ulx3s_85f.lpf`（管脚/IO/电平/输入时钟频率 + 异步/复位路径策略）。实测 nextpnr-ecp5 0.11.1 的 `--sdc` 只识别极少命令（`create_clock`、`get_ports`/`get_cells`/`get_nets`/`get_pins`、`set_false_path`），其中 `set_false_path` 当前只打印 `does not do anything(yet)`，也不支持 `set_input_delay`/`set_output_delay`/`set_clock_groups`/`create_generated_clock`；LPF 的 `FREQUENCY` 与 EHXPLLL 参数已经让 nextpnr 自动推导出 50/10 MHz 派生时钟约束（日志 `Derived frequency constraint ...`）。
@@ -15,13 +19,13 @@
   1. 按键复位异步置位/同步释放的 reset synchronizer（`reset_sync`）；
   2. `uart_rx` 与 `sw[3:0]` 的 2-FF 输入同步器（`uart_rx_sync`、`sw_meta/sw_sync`）；
   3. `ulx3s_85f.lpf` 给 `uart_rx` 增加 `PULLMODE=UP`。
-  验证：Verilator `tdiv` 与完整 UART 下载/回显 `techo` 均 PASS；Yosys+nextpnr 全流程重新通过（新板 noext：**11,735 LUT4 / 9,123 FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` Fmax **80.49 MHz @ 50 MHz**，`TMRCLK` **127.29 MHz @ 10 MHz**）。
-- **ASIC 工具/PDK 已可用但有两个环境坑**：本机有 LibreLane 3.0.14（Nix）+ OpenROAD/OpenSTA/KLayout/Magic/Netgen + CIEL PDK（sky130A/B、gf180mcuA–D、ihp-sg13g2、freepdk45）。需要显式 `--manual-pdk --pdk-root ~/.ciel`（默认 Ciel 会访问网络并被本机 SOCKS 代理缺 `socksio` 卡住）；且现有 PDK `config.tcl` 使用 `CELL_LIBS`，LibreLane 3.0.14 期望 `LIB_SYNTH/LIB_SLOWEST/LIB_FASTEST`，需在配置中补充 `LIB` 映射 + `DEFAULT_CORNER`（见 §3.1）。按该 workaround 已用 LibreLane 自带 `spm` 示例跑到 OpenROAD 布局阶段，验证工具链/PDK 可用。
+  验证：Verilator `tdiv` 与完整 UART 下载/回显 `techo` 均 PASS；Yosys+nextpnr 全流程在 timer 单时钟修复后重新通过（新板 noext：**11,975 LUT4 / 9,126 FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` Fmax **78.51 MHz @ 50 MHz**，不再有 TMRCLK 时钟域；同步修正后首轮构建为 11,735 LUT4 / 9,123 FF / 80.49 MHz）。
+- **ASIC 工具/PDK 已可用但有两个环境坑**：本机有 LibreLane 3.0.14（Nix）+ OpenROAD/OpenSTA/KLayout/Magic/Netgen + CIEL PDK（sky130A/B、gf180mcuA–D、ihp-sg13g2、ihp-sg13cmos5l、freepdk45）。需要显式 `--manual-pdk --pdk-root ~/.ciel`（默认 Ciel 会访问网络并被本机 SOCKS 代理缺 `socksio` 卡住）；且现有 PDK `config.tcl` 使用 `CELL_LIBS`，LibreLane 3.0.14 期望 `LIB_SYNTH/LIB_SLOWEST/LIB_FASTEST`，需在配置中补充 `LIB` 映射 + `DEFAULT_CORNER`（见 §3.1）。按该 workaround 已用 LibreLane 自带 `spm` 示例跑到 OpenROAD 布局阶段，验证工具链/PDK 可用。
 - **ASIC PDK/存储选型**：sky130A 生态/IO/Caravel 最成熟，但 SRAM 宏粒度最大只有 2KB（32×512 1RW1R，单个 0.285 mm²）；IHP SG13G2 有 8KB（2048×32，0.261 mm²）/16KB（2048×64）单口宏，32KB SRAM 窗口只需 4 个 2048×32 宏（≈1.04 mm²），面积明显更优；gf180 在本机 CIEL 中的 SRAM 只有 512×8 等小宏（最大 512B/宏，32 位需 4 个并排），暂不适合作为 32KB 主存。**首选 sky130A（生态/Caravel 路线）或 IHP SG13G2（SRAM 密度路线）；ASIC 上必须收缩 SRAM 窗口（建议 32 KB 起步，而不是 ECP5 的 64 KB）**。
 - **ASIC RTL 改造重点**（按当前 Phase B 源码实测）：
-  - ECP5 映射规模：9,123 FF、~12k LUT4（不是早期文档粗估的 2–4k FF，面积估计需按此修正）；
+  - ECP5 映射规模：9,126 FF、~12k LUT4（不是早期文档粗估的 2–4k FF，面积估计需按此修正）；
   - Phase B noext 文件集合仍有 **44 个文件 / 59 个 `initial` 块**（另有 mmldiv64 扩展 6 个），ASIC 必须改为显式复位；
-  - `timer_controller` 仍有 `always@(posedge TMRCLK)`（10 MHz，`rtl/ecp5/tisa/timer_controller.v:426,464`）与 `always@(posedge CLK)`（50 MHz，`:237,258`）跨域共享寄存器且使用阻塞赋值，ASIC 应改为单时钟 + `tmr_tick` CE（或至少显式生成 10MHz 时钟并加 SDC 约束/CDC 评审）；
+  - `timer_controller` 已改为单时钟（50 MHz + 5 周期 `tmr_tick` CE，非阻塞赋值；原 `TMRCLK` 端口保留但无用），剩余 ASIC 工作转为 boot ROM/`initial`/存储宏/IO；
   - 存储：boot ROM 128×32（`rtl/ecp5/mem/blockram_br.v`，见 §3.3）改为组合/同步 ROM case；64KB `sram_bridge` 改为 `rtl/mem/sram_macro_wrap.v` + PDK 宏（先缩到 32KB/更小）；32×32 寄存器堆（`registerblock_ICE.v`，32 个监视输出 + 多读口）保留 FF 实现（1024 FF）；`fifo_ICE_fixed` 保持小 FIFO；
   - 顶层 IO：保留 UART/Timer/GPIO/扩展控制器；ASIC core-only 直接出端口，chip-level 用 sky130/IHP IO pad 或 Caravel/ChipIgnite 用户壳；复位采用与 §2.3 相同的复位同步器；SDC 模板见 §3.4（与 `rtl/asic/constraints/eMIPS_core.sdc`）。
 
@@ -47,7 +51,7 @@
 |---|---|---|
 | `clk25` (G2) | ULX3S 25 MHz 晶振 | PLL `CLKIN_IN`；`CLKPER_IN`→`CLKPER` = 25 MHz（`CLK_IN_PER` 在删除 Flash/SystemACE 后实际无消费者，可在 ASIC/后续清理中 tie-off） |
 | `clk50` (`CLKOP`) | 25→50 MHz | `SYSCLK`/`MEMCLK`/`MEMCLK2`/`SRAMCLK`/`SRAMCLK_INT`/`BRAMCLK`/`FLASHCLK`/`USARTCLK`（`top_dcm_ecp5.v:33-40`） |
-| `tmr10` (`CLKOS`) | 25→10 MHz | `TMRCLK`（timer_controller 的计数器域） |
+| `tmr10` (`CLKOS`) | 25→10 MHz | 原 `TMRCLK`（timer_controller）；单时钟修复后 PLL 仍产生但已无消费者 |
 | `locked` | EHXPLLL LOCK | `DCMLOCK` → `clockmaster` 复位去抖释放 |
 
 - `clockmaster` 由 `SYSCLK` 驱动，产生 `PCLK` 逻辑节拍（**不是时钟**，全设计由 `SYSCLK` 采样 `pclkcnt` 检测边沿；Phase B 已确认无需为板级改 PCLK 架构）。
@@ -66,7 +70,7 @@
    Info: constraining clock net 'clk25' to 25.00 MHz
    Info: Generating derived timing constraints...
    Info:     Derived frequency constraint of 50.0 MHz for net SYSCLK
-   Info:     Derived frequency constraint of 10.0 MHz for net mips.mem.mc.TMRCLK
+   Info:     Derived frequency constraint of 10.0 MHz for net sys.u_pll.tmr
    ```
 3. `--sdc` 能力边界（help + 二进制字符串 + 实际运行）：
    - 支持命令只有 `create_clock`、`get_ports`/`get_cells`/`get_nets`/`get_pins`、`set_false_path`；
@@ -78,7 +82,7 @@
 **结论**：
 - 新板继续以 **LPF** 作为唯一约束源（已含 25MHz 输入 + PLL 派生 50/10MHz 频率目标）；不要为了“现代化”强行加一个 nextpnr 不支持的 `.sdc`，也不要从旧 UCF 机械翻译 SDC。
 - 如果未来切到 Vivado 或需要 SDC 的 PnR/STA 工具，再写目标板专用 `.xdc`/`.sdc`；旧 UCF/XCF 不适用。
-- ECP5 的 nextpnr 时序只是相对/近似签核（无真实板级 I/O delay/clock group），当前 50MHz 下 Fmax 80.49 MHz 有约 60% 余量，足够 bring-up，但不能拿 nextpnr 数字当 ASIC/Vivado signoff。
+- ECP5 的 nextpnr 时序只是相对/近似签核（无真实板级 I/O delay/clock group），当前 50MHz 下 post-route Fmax 78.51 MHz（约 57% 余量，足够 bring-up），但不能拿 nextpnr 数字当 ASIC/Vivado signoff。
 
 ### 2.3 已落地的正确性修正（复位与异步输入同步）
 
@@ -117,17 +121,17 @@ assign GPIO_OUT = {28'b0, sw}; // 拨码开关直接进 GPIO 读总线
 |---|---|---|
 | Verilator `tdiv` | `FAST_DELAY=1 bash sim/run_ecp5_sim.sh tdiv 60` | **PASS**（`TEST PASSED SUCCESSFULLY`，约 43 s wall） |
 | Verilator 完整 UART 下载/回显 `techo` | `bash sim/run_ecp5_boot.sh techo 500` | **PASS**（bootloader `'l'`、50 words 计数/镜像 echo、`techo` I/O，约 52 s wall） |
-| Yosys `synth_ecp5` noext | `bash sim/run_ecp5.sh` | **0 problems**；`11,735 LUT4`、`9,123 TRELLIS_FF`、`33 DP16KD`、`1 EHXPLLL` |
-| nextpnr-ecp5 noext | 同上 | `Total LUT4s: 12,761/83,640 (15%)`，`DFF 9,123`，`DP16KD 33`，`TRELLIS_IO 16`；`SYSCLK`: **80.49 MHz (PASS at 50 MHz)**；`TMRCLK`: **127.29 MHz (PASS at 10 MHz)**；无 warning/error |
+| Yosys `synth_ecp5` noext（timer 修复后） | `bash sim/run_ecp5.sh` | **0 problems**；`11,975 LUT4`、`9,126 TRELLIS_FF`、`33 DP16KD`、`1 EHXPLLL` |
+| nextpnr-ecp5 noext（timer 修复后） | 同上 | `Total LUT4s: 13,001/83,640 (15%)`，`DFF 9,126`，`DP16KD 33`，`TRELLIS_IO 16`；`SYSCLK`: **78.51 MHz (PASS at 50 MHz)**；无 TMRCLK 域；无 warning/error |
 | 产物 | `sim/build/mips_ecp5_phaseb.bit` | 2.0M bitstream（可直接 `openFPGALoader -b ulx3s`） |
 
-（修改前 Phase B 报告基线为 11,934 LUT4 / 9,111 FF / 74.42 MHz @ 50；本次同步逻辑增加 12 个 FF、减少约 200 LUT4，Fmax 因布局变化提升到 80.49 MHz。）
+（历史基线：修改前 Phase B 报告为 11,934 LUT4 / 9,111 FF / 74.42 MHz @ 50；同步逻辑修正后为 11,735 LUT4 / 9,123 FF / post-route 80.49 MHz；本次 timer 单时钟修复后为表中 11,975 LUT4 / 9,126 FF / post-route 78.51 MHz，布局前估算为 56.75 MHz。）
 
 ### 2.5 仍未解决/需注意的新板问题
 
-1. **`TMRCLK` 与 `SYSCLK` 跨域**：Phase B 的 `USARTCLK`/`MEMCLK`/... 都与 `SYSCLK` 同一个 50MHz PLL 网络，只有 `TMRCLK`（10MHz）是第二个真实时钟域。`rtl/ecp5/tisa/timer_controller.v` 有 `always@(posedge CLK)`（行 237/258）与 `always@(posedge TMRCLK)`（行 426/464）共享 `control/load*/clr/rst/irq_*` 等寄存器，且全部用阻塞赋值（`=`）——当前 ECP5 上可工作，但严格 CDC/形式化/ASIC 都要改：推荐 **单时钟 + `tmr_tick` CE**（见 §3.2）。nextpnr 目前把 50↔10MHz 路径当同步跨域检查（log 中最大 7.70/6.81 ns），没有 `set_clock_groups`/false-path 支持（实测 SDC false_path 无效），所以不要把 nextpnr 报告当作 CDC 证明。
+1. **`TMRCLK`/`SYSCLK` 跨域（已修复）**：原 `rtl/ecp5/tisa/timer_controller.v` 有 `always@(posedge CLK)` 与 `always@(posedge TMRCLK)` 跨域共享 `control/load*/clr/rst/irq_*` 且使用阻塞赋值。现已改为 **单时钟 50MHz + 5 周期 `tmr_tick` CE**：新增 `tmr_div`/`tmr_tick`，两个计数器 always 块改为 `always@(posedge CLK)` 内 `if (tmr_tick)`，全部时序赋值改为非阻塞 `<=`，`TMRCLK` 端口保留但未使用；`clockmaster`/`PCLK` 仍保持原有逻辑数据节拍（不是时钟）。重建后 nextpnr 时序报告只剩 `SYSCLK` 域（`sys.u_pll.tmr` 约束仍由 PLL 派生但无寄存器），`tdiv`/`techo` Verilator 回归通过。
 2. **复位/异步输入**：修改后仍有 `<async> -> SYSCLK` 首级同步器输入路径是组合/亚稳态边界；属正常同步器结构，但若做形式化/CDC 需加相应约束与白名单。`top_dcm_ecp5.v` 的 `RESET` 端口实际未使用（PLL 复位脚固定 0，靠 `LOCKED_OUT→DCMLOCK` 进入 clockmaster 复位逻辑）；上电若按键未按下，PLL 锁定期间 SYSCLK 不起振，复位同步器/时钟master 等 PLL 锁定后释放，功能上 OK，但 ASIC/更严格复位路径应显式处理（见 §3）。
-3. **数据/控制路径时序**：当前 50MHz 下 SYSCLK 80.49MHz 余量足够；如未来提高频率，优先重构 timer 单时钟和 PCLK→CE，再做流水线/存储端口改造（主报告 §6.8）。
+3. **数据/控制路径时序**：当前 50MHz 下 SYSCLK post-route Fmax 78.51 MHz 余量足够；timer 单时钟已完成，如未来提高频率，优先做 PCLK→CE，再做流水线/存储端口改造（主报告 §6.8）。
 4. **无运行时 PR**：ECP5 开源流只能静态编入 `EXT=noext|mmldiv64|generated`；原 ML401 的 `PR_VERIFYDESIGN`/`PR_ASSEMBLE`/动态扩展不适用于当前 ECP5 开源流。
 5. **旧 ML401 约束**：`eMIPS_Sources/Contraints` 对 ULX3S/ASIC 无输入作用；不需要为了保留 ISE 流程维护它。
 
@@ -209,12 +213,12 @@ DEFAULT_CORNER: nom_tt_025C_1v80
 |---|---|---|
 | 内部三态 | Phase B `rtl/ecp5/tisa/` 已把 controller/`tomem`/`tocp0`/`toif/toma/torg/towb` 的内部三态改为显式 mux/OR；Yosys synth_ecp5 `check` 0 problems | 直接复用这些副本作为 ASIC 基础；不要再引用原始 tri-state MIPS 文件 |
 | 板级外设 | Flash/SystemACE 已在 Phase B 移除；`memory_controller` 中相关实例已 tie-off | 可保留 UART/Timer/GPIO/interrupt/extension/PMU/blockram/sram 控制器；ASIC 可进一步简化 |
-| 时钟 | 50MHz 域 (SYSCLK/MEMCLK/.../USARTCLK) + 10MHz `TMRCLK`；`PCLK` 是逻辑数据（非时钟）；`CLK_IN_PER` 已无有效消费者 | 去掉 `EHXPLLL`/`top_dcm_ecp5`，用外部单时钟输入 `clk`；**必须处理 `timer_controller` 的 `TMRCLK` 域（行 426/464 vs 237/258）**：推荐单时钟 50MHz + 5 分频 `tmr_tick` CE 重写两段 `always@(posedge TMRCLK)`（同步将其跨域共享的 `control/load*/clr/rst/irq_*` 迁移到同一时钟；注意原代码使用阻塞赋值 `=`，要改成 `<=` 并加等价性回归）。备选：把 10MHz 做成内部 flop 分频产生的 generated clock，在 SDC 中 `create_generated_clock`，但 CDC/时钟树更复杂，不作为首选 |
+| 时钟 | 原始 Phase B：50MHz 域 (SYSCLK/MEMCLK/.../USARTCLK) + 10MHz `TMRCLK`；`PCLK` 是逻辑数据（非时钟）；`CLK_IN_PER` 无有效消费者。**已修复**：`timer_controller` 改为单时钟 50MHz + 5 周期 `tmr_tick` CE（`rtl/ecp5/tisa/timer_controller.v`），时序块已全部改为非阻塞赋值且无 TMRCLK 寄存器 | 去掉 `EHXPLLL`/`top_dcm_ecp5`，用外部单时钟输入 `clk`；timer 直接复用已修复的单时钟副本；ASIC SDC 只需一个 `create_clock clk`（不再需要 TMRCLK generated clock） |
 | 复位/初值 | Phase B noext 可综合文件集合中 **44 个文件含 59 个 `initial` 块**（`usart_controller.v` 5、`multiplier.v` 3 等；原始 TISA 51 文件 67 处；mmldiv64 扩展另有 6 处；`rtl/mem/bram_wrap.v`/`sram_macro_wrap.v` 行为模型也有 initial） | 逐个替换为显式复位分支（用统一 async-assert/sync-release reset synchronizer，如 §2.3）或 ROM 常量；`initial` 在 ASIC 综合中被忽略/不可靠，特别是 `clockmaster`、寄存器堆、状态机、UART/timer 必须确保复位后确定态；建议先做机械扫描+锁步 Verilator 回归 |
 | 存储 | `$mem_v2` 4 块：`blockram_br` 128×32 ROM（`INIT_FILE="sim/models/bram2.hex"`）、`sram_bridge` 16K×32=64KB SRAM（`WORD_ADDR_WIDTH=14`，ECP5 占 32 `DP16KD`）、`registerblock_ICE` 32×32 regfile、以及 FIFO 小存储 | boot ROM → 常量/同步 ROM case；SRAM → `sram_macro_wrap` + PDK 宏并缩小到 32KB/8KB；regfile/FIFO → FF；删除所有 `$readmemh` 上电初始化依赖 |
 | IO/顶层 | `MIPSPL_ECP5` 无 inout，全部管脚映射到内部；顶层 16 IO bit | ASIC core-only wrapper：`clk`、`reset_n`、`uart_rx/tx`、`gpio_in[3:0]`/`gpio_out[7:0]` 等直接端口；chip-level 选 sky130 `sky130_fd_io`/IHP `sg13g2_io` 做 padring，或放进 Caravel/ChipIgnite 用户壳（时钟/复位/UART/GPIO 接到 harness）。GPIO/Timer/UART 控制器与 bootloader 可保留 |
 | 代码风格 | 68 文件中 43 处 `casex`、0 `defparam`；有少量隐式 identifier/resize Yosys warning；Verilog-2001 | Yosys 可读，非阻断；建议后续逐步清理 `casex`→`case`/`unique case`、显式 wire、阻塞赋值改非阻塞（尤其 ASIC 单时钟后避免 race），并加 SVA/形式化；不必先整体重写 SystemVerilog |
-| 规模/面积 | ECP5 synth_ecp5 实测 noext：`9,123 TRELLIS_FF`、`12,960` LUT4（占用 15% LFE5U-85F），33 DP16KD（32 个是 64KB SRAM）；**修正早期报告 2–4k FF 的粗估** | ASIC 逻辑核心（不含 SRAM/IO pad）按 ~9k FF + 组合逻辑估计；当前环境尚无 sky130/IHP 的 eMIPS 综合面积，M1 阶段跑一次标准单元综合得到真实 GE/µm² |
+| 规模/面积 | ECP5 synth_ecp5 实测 noext（timer 修复后）：`9,126 TRELLIS_FF`、`11,975` LUT4（nextpnr 13,001 LUT4，占 15% LFE5U-85F），33 DP16KD（32 个是 64KB SRAM）；**修正早期报告 2–4k FF 的粗估** | ASIC 逻辑核心（不含 SRAM/IO pad）按 ~9k FF + 组合逻辑估计；当前环境尚无 sky130/IHP 的 eMIPS 综合面积，M1 阶段跑一次标准单元综合得到真实 GE/µm² |
 
 ### 3.4 ASIC SDC 与约束策略
 
@@ -237,7 +241,7 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 
 说明：
 - UART RX、按键复位、拨码开关是异步输入，必须保留 2-FF 同步器（板级已在 §2.3 实现）；SDC false path 只去掉 pad→首级同步 flop 的同步时序检查，不是不加同步器。
-- 如果保留 Timer 10MHz generated clock：必须 `create_generated_clock` + `set_clock_groups -asynchronous`，并在 CDC 清单里审查 `timer_controller` 所有跨域信号；不如单时钟 + CE 干净（推荐）。
+- `timer_controller` 已采用单时钟 + `tmr_tick` CE，因此 ASIC SDC 不需要 TMRCLK generated clock；若未来改动回 generated clock，仍应加 `create_generated_clock` + `set_clock_groups -asynchronous` 并审查 CDC。
 - LibreLane 自带 `base.sdc`/示例 `impl.sdc` 会自动加 `CLOCK_PORT`/`CLOCK_PERIOD`、`set_input_delay`/`set_output_delay`（由 `IO_DELAY_CONSTRAINT` 控制）、driving cell/load，并带 `set_max_fanout`/`set_max_transition`/`set_max_capacitance`；eMIPS 的 `PNR_SDC_FILE` 可以以它为基础加入上述 false path / 时钟组。`CLOCK_PERIOD` 起步建议用保守的 **40 ns (25 MHz)** 扫描收敛后再试 20 ns (50 MHz)。
 - 若保留异步 UART 输出，`uart_tx` 是内部同步到 clk 后输出，但波特率远低于时钟，可按普通 output delay 约束或 false path（实际由 pad 输出延迟/板级决定）。
 
@@ -246,7 +250,7 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 1. **M0：RTL ASIC 清理 + 回归**
    - 新建 `rtl/asic/` 顶层（复用 `rtl/ecp5/tisa` 无三态副本、`extension0_noext`、`registerblock_ICE`、`fifo_ICE_fixed`），不实例化 `pll_50_10`/`top_dcm_ecp5`；
    - 单时钟 `clk` + reset synchronizer + UART/SW 输入同步器（可从 §2.3 复制）；
-   - `timer_controller` 单时钟 CE 重构（或 generated clock）；boot ROM → ROM case；`sram_bridge` 参数化并接 `sram_macro_wrap`（先接行为模型，后换 PDK 宏）；删除/改造所有 `initial` 块；
+   - `timer_controller` 单时钟 CE 重构（**已完成，ECP5 副本已改为 50MHz + `tmr_tick` + 非阻塞**）；boot ROM → ROM case；`sram_bridge` 参数化并接 `sram_macro_wrap`（先接行为模型，后换 PDK 宏）；删除/改造所有 `initial` 块；
    - 用现有 Verilator 测试平台（`tdiv`、`techo`、`tprintf`、`mmldiv64_test2`）锁步回归，确保功能不变。
 2. **M1：core-only 综合 + 布局布线冒烟（不接 padring）**
    - 用 LibreLane `classic`（或 ORFS）在 sky130A 上跑 `eMIPS_asic_top`；配置 `DESIGN_NAME`、`VERILOG_FILES`、`CLOCK_PORT: clk`、`CLOCK_PERIOD`、`PNR_SDC_FILE`/`SIGNOFF_SDC_FILE`，加 §3.1 的 `LIB`/`DEFAULT_CORNER` workaround；
@@ -258,6 +262,19 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
    - 跑 Magic/KLayout DRC、Netgen LVS、OpenSTA（多 PVT corner）、功耗/面积报告；首选 sky130A（生态）或 IHP SG13G2（SRAM 密度）。
 4. **M3（可选研究）：FABulous eFPGA 动态扩展槽**
    - 按 `docs/eMIPS_open_flow_port_addendum.md` §3.5/Phase 4A：扩展接口缩为 CPU_IF/CFU 风格子集或自定义 tile；fabric ~2–4k LUT4；`EXT_CONFIG` 写帧 + WARMBOOT 重载；先在 Verilator 里跑通，再走 LibreLane/FABulous GDS。这是“运行时动态扩展”的正确现代实现路径，但成本高，晚于静态 M0–M2。
+
+### 3.6 FABulous 四 PDK top/实例/SRAM 初步实验（已落地）
+
+`rtl/asic/fabulous/` 实现了第一版 ASIC 侧实验（详见该目录 `README.md`）：用 FABulous 2.3.1 生成很小的 4×4 fabric 的 `eFPGA_top`，其中含 `eFPGA_inst` fabric 实例（以 `eFPGA_bb.v` 黑盒抽象表示，真正的 tile/fabric GDS 硬化留待后续）和一个 `BlockRAM_1KB`；BlockRAM 的 `fabulous_sram_macro` 端口按 PDK 适配到真实 SRAM macro，并在四个 PDK 上完成 LibreLane `Yosys.Synthesis`：
+
+| PDK | Yosys 单元总数（含宏黑盒） | Yosys 标准单元面积 (µm²) | 实例化宏 | 备注 |
+|---|---|---|---|---|
+| `sky130A` | 1,604（纯标准单元 1,602） | 17,768.29 | `eFPGA`×1 黑盒, `sram_1rw1r_32_256_8_sky130`×1 | 原生 1RW1R |
+| `ihp-sg13g2` | 2,174（纯标准单元 2,172） | 36,309.09 | `eFPGA`×1 黑盒, `RM_IHPSG13_2P_256x32_c2_bm_bist`×1 | 2P 宏，A 写/B 读 |
+| `ihp-sg13cmos5l` | 2,174（纯标准单元 2,172） | 36,309.09 | `eFPGA`×1 黑盒, `RM_IHPSG13_2P_256x32_c2_bm_bist`×1 | 同上（同名 2P 宏） |
+| `gf180mcuD` | 1,855（纯标准单元 1,850） | 54,162.17 | `eFPGA`×1 黑盒, `gf180mcu_fd_ip_sram__sram256x8m8wm1`×4 | 无 1RW1R 宏，4×256×8 单口 fallback（写优先，非真 1RW1R） |
+
+四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py` 重现（默认写 `build/fabulous_pdk/`）。
 
 ---
 
@@ -288,6 +305,7 @@ ls ~/.ciel/ihp-sg13g2/libs.ref/ ~/.ciel/ihp-sg13g2/libs.ref/sg13g2_sram/lef
 相关源码位置：
 - `rtl/ecp5/top/MIPSPL_ECP5.v:270-313`（复位/输入同步器）、`rtl/ecp5/top/ulx3s_85f.lpf:1-46`（板级约束）；
 - `rtl/ecp5/top/top_dcm_ecp5.v`、`rtl/ecp5/top/pll_50_10.v`（PLL/时钟分配）；
-- `rtl/ecp5/tisa/timer_controller.v:237,258,426,464`（双时钟/阻塞赋值审计点）；
+- `rtl/ecp5/tisa/timer_controller.v`（单时钟 + `tmr_tick` CE 实现；原双时钟/阻塞赋值审计点已解决）；
+- `rtl/asic/fabulous/`（FABulous 四 PDK top/instance/SRAM macro 初步实验，见 `rtl/asic/fabulous/README.md`）；
 - `rtl/ecp5/mem/blockram_br.v`、`rtl/ecp5/mem/sram_bridge.v`、`rtl/mem/sram_macro_wrap.v`、`rtl/mem/bram_wrap.v`（存储替换接口）；
 - `scripts/README.md`、`docs/eMIPS_phaseB_port_report.md`、`docs/eMIPS_open_flow_port_addendum.md`（旧流程/路线背景）。

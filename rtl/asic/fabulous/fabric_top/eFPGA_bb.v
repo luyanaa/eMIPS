@@ -1,0 +1,137 @@
+(* blackbox *)
+module eFPGA
+    #(
+        parameter MaxFramesPerCol=20,
+        parameter FrameBitsPerRow=32
+    )
+    (
+        input  Tile_X0Y1_A_O_top, //EXTERNAL
+        output  Tile_X0Y1_A_I_top, //EXTERNAL
+        output  Tile_X0Y1_A_T_top, //EXTERNAL
+        input  Tile_X0Y1_B_O_top, //EXTERNAL
+        output  Tile_X0Y1_B_I_top, //EXTERNAL
+        output  Tile_X0Y1_B_T_top, //EXTERNAL
+        output  Tile_X0Y1_A_config_C_bit0, //EXTERNAL
+        output  Tile_X0Y1_A_config_C_bit1, //EXTERNAL
+        output  Tile_X0Y1_A_config_C_bit2, //EXTERNAL
+        output  Tile_X0Y1_A_config_C_bit3, //EXTERNAL
+        output  Tile_X0Y1_B_config_C_bit0, //EXTERNAL
+        output  Tile_X0Y1_B_config_C_bit1, //EXTERNAL
+        output  Tile_X0Y1_B_config_C_bit2, //EXTERNAL
+        output  Tile_X0Y1_B_config_C_bit3, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D0_I0, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D0_I1, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D0_I2, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D0_I3, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D1_I0, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D1_I1, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D1_I2, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D1_I3, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D2_I0, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D2_I1, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D2_I2, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D2_I3, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D3_I0, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D3_I1, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D3_I2, //EXTERNAL
+        input  Tile_X3Y1_RAM2FAB_D3_I3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D0_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D0_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D0_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D0_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D1_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D1_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D1_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D1_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D2_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D2_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D2_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D2_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D3_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D3_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D3_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_D3_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A0_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A0_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A0_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A0_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A1_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A1_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A1_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_A1_O3, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_C_O0, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_C_O1, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_C_O2, //EXTERNAL
+        output  Tile_X3Y1_FAB2RAM_C_O3, //EXTERNAL
+        output  Tile_X3Y1_Config_accessC_bit0, //EXTERNAL
+        output  Tile_X3Y1_Config_accessC_bit1, //EXTERNAL
+        output  Tile_X3Y1_Config_accessC_bit2, //EXTERNAL
+        output  Tile_X3Y1_Config_accessC_bit3, //EXTERNAL
+        input  Tile_X0Y2_A_O_top, //EXTERNAL
+        output  Tile_X0Y2_A_I_top, //EXTERNAL
+        output  Tile_X0Y2_A_T_top, //EXTERNAL
+        input  Tile_X0Y2_B_O_top, //EXTERNAL
+        output  Tile_X0Y2_B_I_top, //EXTERNAL
+        output  Tile_X0Y2_B_T_top, //EXTERNAL
+        output  Tile_X0Y2_A_config_C_bit0, //EXTERNAL
+        output  Tile_X0Y2_A_config_C_bit1, //EXTERNAL
+        output  Tile_X0Y2_A_config_C_bit2, //EXTERNAL
+        output  Tile_X0Y2_A_config_C_bit3, //EXTERNAL
+        output  Tile_X0Y2_B_config_C_bit0, //EXTERNAL
+        output  Tile_X0Y2_B_config_C_bit1, //EXTERNAL
+        output  Tile_X0Y2_B_config_C_bit2, //EXTERNAL
+        output  Tile_X0Y2_B_config_C_bit3, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D0_I0, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D0_I1, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D0_I2, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D0_I3, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D1_I0, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D1_I1, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D1_I2, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D1_I3, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D2_I0, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D2_I1, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D2_I2, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D2_I3, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D3_I0, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D3_I1, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D3_I2, //EXTERNAL
+        input  Tile_X3Y2_RAM2FAB_D3_I3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D0_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D0_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D0_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D0_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D1_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D1_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D1_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D1_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D2_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D2_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D2_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D2_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D3_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D3_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D3_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_D3_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A0_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A0_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A0_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A0_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A1_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A1_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A1_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_A1_O3, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_C_O0, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_C_O1, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_C_O2, //EXTERNAL
+        output  Tile_X3Y2_FAB2RAM_C_O3, //EXTERNAL
+        output  Tile_X3Y2_Config_accessC_bit0, //EXTERNAL
+        output  Tile_X3Y2_Config_accessC_bit1, //EXTERNAL
+        output  Tile_X3Y2_Config_accessC_bit2, //EXTERNAL
+        output  Tile_X3Y2_Config_accessC_bit3, //EXTERNAL
+        input  [(FrameBitsPerRow*4)-1:0] FrameData, //CONFIG_PORT
+        input  [(MaxFramesPerCol*4)-1:0] FrameStrobe, //CONFIG_PORT
+        input  UserCLK
+);
+endmodule
+`default_nettype none

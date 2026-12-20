@@ -3,7 +3,7 @@
 > 日期：2026-12-19；范围：`docs/eMIPS_open_flow_runbook.md` 的 Phase B（静态、可上板的 nextpnr-ECP5 版本）。
 > 原则：`eMIPS_Sources/` 保持只读原始快照不变；所有移植/修正 RTL 放在 `rtl/ecp5/`，脚本和仿真平台放在 `sim/`，保留 Microsoft Shared Source 1.0 许可头。
 >
-> **2026-12-21 更新**：顶层新增复位同步器与 `uart_rx`/`sw[3:0]` 2-FF 同步器、LPF `uart_rx` 上拉（见 `rtl/ecp5/top/MIPSPL_ECP5.v:270-313`），重新构建后为 11,735 LUT4 / 9,123 FF / 33 DP16KD / 1 EHXPLLL，`SYSCLK` Fmax 80.49 MHz @ 50 MHz、`TMRCLK` 127.29 MHz @ 10 MHz，`tdiv`/`techo` Verilator 回归通过。新板约束与 ASIC 正确实现研究见 `docs/eMIPS_new_board_asic_implementation_research.md`。
+> **2026-12-21 更新**：顶层新增复位同步器与 `uart_rx`/`sw[3:0]` 2-FF 同步器、LPF `uart_rx` 上拉（见 `rtl/ecp5/top/MIPSPL_ECP5.v:270-313`）；`rtl/ecp5/tisa/timer_controller.v` 改为单时钟 50 MHz + 5 周期 `tmr_tick` CE 并将时序块全部改为非阻塞赋值（原 10 MHz `TMRCLK` 域消除，`TMRCLK` 端口保留但未用）。重新构建后为 **11,975 LUT4 / 9,126 FF / 33 DP16KD / 1 EHXPLLL**，`SYSCLK` Fmax **78.51 MHz @ 50 MHz**（时序报告已无 TMRCLK 时钟域），Verilator `tdiv`/`techo` 回归通过。新板约束、ASIC 正确实现研究与 FABulous 四 PDK 初步实验见 `docs/eMIPS_new_board_asic_implementation_research.md` 与 `rtl/asic/fabulous/README.md`。
 
 ## 1. 结论与产物
 
@@ -12,7 +12,7 @@ Phase B 已经实现并验证了一条**不再依赖原 `MIPSPL_FPGA3`/Virtex-4 
 | 产物 | 路径 | 说明 |
 |---|---|---|
 | 板级顶层 | `rtl/ecp5/top/MIPSPL_ECP5.v` | ULX3S-85F 顶层：clk25/reset/UART/DIP/LED；由原 `MIPSPL_FPGA3` 结构生成并展开 |
-| ECP5 时钟 | `rtl/ecp5/top/top_dcm_ecp5.v` + `pll_50_10.v` | `EHXPLLL`：25 MHz → 50 MHz core/memory/SRAM/USART + 10 MHz timer |
+| ECP5 时钟 | `rtl/ecp5/top/top_dcm_ecp5.v` + `pll_50_10.v` | `EHXPLLL`：25 MHz → 50 MHz core/memory/SRAM/USART + 10 MHz timer（timer 改单时钟 CE 后 10 MHz 输出保留但无消费者） |
 | Boot BRAM | `rtl/ecp5/mem/blockram_br.v` | `bram_wrap` AW=7（128×32）+ `sim/models/bram2.hex` → 1×`DP16KD` |
 | SRAM 窗口 | `rtl/ecp5/mem/sram_bridge.v` | 替换 ZBT `sram_bridge`：64 KB（16K×32，AW=14）BRAM，保留 `0xFFFD0000` SRAM 控制器寄存器语义 → 32×`DP16KD` |
 | 引脚约束 | `rtl/ecp5/top/ulx3s_85f.lpf` | ULX3S-85F CABGA381 speed6：25 MHz 时钟、FIRE 复位、FTDI UART、4 DIP、8 LED、`PULLMODE`/`DRIVE`/`FREQUENCY` |
@@ -63,7 +63,7 @@ L3（FTDI 辅助/SLEEP 线）未作为逻辑端口使用；原板 `program`（M4
 | 输出 | 频率 | 用途 |
 |---|---|---|
 | `CLKOP` (`clk50`) | 50 MHz | `SYSCLK`/`MEMCLK`/`MEMCLK2`/`SRAMCLK`/`SRAMCLK_INT`/`BRAMCLK`/`USARTCLK` |
-| `CLKOS` (`tmr`) | 10 MHz | `TMRCLK`（timer_controller） |
+| `CLKOS` (`tmr`) | 10 MHz | 原 `TMRCLK`（timer_controller）；timer 改为单时钟 CE 后无消费者 |
 | `locked` | — | `LOCKED_OUT` → `DCMLOCK` → `clockmaster` 复位去抖释放 |
 
 - 初始 100 MHz 版本的 nextpnr-ecp5 时序显示只有 USART 内部 100 MHz 路径差一点（**97.04 MHz vs 100 MHz**，critical path 在 `baudclk_generator.freqcounter`/`clk_outr` → receiver 的组合链）；把整个 TISA 子系统统一降到 runbook 目标范围内的 **50 MHz** 后无需改 USART 代码，所有时钟域有充裕余量，同时软件可继续使用原 bootloader 配置（波特率随 USARTCLK 线性减半，见 §6）。
@@ -131,7 +131,7 @@ nextpnr-ecp5 --85k --package CABGA381 --speed 6 \
 ecppack sim/build/mips_ecp5_phaseb.config sim/build/mips_ecp5_phaseb.bit
 ```
 
-结果（`EXT=noext`，ULX3S-85F LPF 全约束）：
+结果（`EXT=noext`，ULX3S-85F LPF 全约束；以下为 timer 单时钟修复前的历史记录，最新数值见顶部 2026-12-21 更新）：
 
 - **0 warnings, 0 errors**，`Program finished normally`；全部时钟时序通过：
   - `$glbnet$ext0.CLK`（50 MHz core/memory/USART 域）：**achieved 74.42 MHz (PASS at 50 MHz)**；

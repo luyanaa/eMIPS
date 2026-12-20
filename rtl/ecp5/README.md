@@ -25,6 +25,10 @@ converted to explicit mux/OR logic.
   peripheral read bus (`memory_controller` + controllers), `tomem`, `tocp0`,
   and the pipeline/extension merge blocks (`toif`, `toma`, `torg`, `towb`).
   Flash and SystemACE board controllers are removed from this build.
+  `tisa/timer_controller.v` is now a single-clock implementation: the 10 MHz
+  `TMRCLK` domain is replaced by a 5-cycle `tmr_tick` enable (50→10 MHz) and
+  all sequential state uses nonblocking assignments (the `TMRCLK` port is
+  retained but unused).
 
 Build and simulate from the repository root with `sim/run_ecp5.sh` and
 `sim/run_ecp5_sim.sh`; see `docs/eMIPS_phaseB_port_report.md` for details and

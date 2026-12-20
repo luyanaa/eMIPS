@@ -6,6 +6,15 @@ are the ECP5 board port in `rtl/ecp5/` and the simulation/test setup in `sim/`
 (see `docs/eMIPS_phaseB_port_report.md` and
 `docs/eMIPS_new_board_asic_implementation_research.md`).
 
+## FABulous eFPGA top experiment (`rtl/asic/fabulous/`)
+
+An initial FABulous-based ASIC experiment is in `rtl/asic/fabulous/`: a tiny
+4×4 FABulous eFPGA top (`eFPGA_top`) with its `eFPGA_inst` fabric blackbox
+instance and a `BlockRAM_1KB` SRAM wrapper is synthesized on `sky130A`,
+`ihp-sg13g2`, `ihp-sg13cmos5l` and `gf180mcuD` via LibreLane.  See
+`rtl/asic/fabulous/README.md` and run `rtl/asic/fabulous/run_synth.py` to
+reproduce.  Runtime PR / tile GDS hardening remains a later step.
+
 ## Planned direction
 
 - **Flow/PDK**: LibreLane 3.0.14 (or ORFS) with `sky130A` (mature
@@ -18,10 +27,11 @@ are the ECP5 board port in `rtl/ecp5/` and the simulation/test setup in `sim/`
   models, and replace board-specific pieces:
   - drop `EHXPLLL` / `top_dcm_ecp5.v`; use one external core clock port `clk`
     (50 MHz target; start STA at 25 MHz / 40 ns period);
-  - `timer_controller` is the only second clock domain (`TMRCLK`, 10 MHz).
-    Preferred fix: single clock + a 5-cycle `tmr_tick` clock enable around the
-    two `always @(posedge TMRCLK)` blocks (`rtl/ecp5/tisa/timer_controller.v:426,464`);
-    avoid treating 10 MHz as a second clock in the first ASIC cut;
+  - `timer_controller` is already single-clock in the Phase B copy: the legacy
+    10 MHz `TMRCLK` domain was replaced by a 5-cycle `tmr_tick` clock enable
+    derived from `CLK`, with nonblocking assignments throughout
+    (`rtl/ecp5/tisa/timer_controller.v`).  The `TMRCLK` port remains only for
+    interface compatibility and is unused;
   - add the reset synchronizer / 2-FF UART-RX and switch synchronizers already
     added to `rtl/ecp5/top/MIPSPL_ECP5.v` (see §2.3 of the research report);
   - replace all `initial` blocks with explicit reset logic (there are ~59 in

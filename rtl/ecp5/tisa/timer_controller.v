@@ -36,7 +36,7 @@ module timer_controller(
 	input				OE,			/* Output Enable */
 	input				RESET,		/* System Reset */
 	input				SRT,			/* Start Transaction */
-	input				TMRCLK,		/* Timer Clock 10 MHZ */
+	input				TMRCLK,		/* legacy 10 MHz clock input (unused; internal tmr_tick CE) */
 	input				WE,			/* Write Enable */
 	/* OUTPUT PORTS */
 	output [31:0]	BASETAG,		/* BASETAG Register */
@@ -62,6 +62,7 @@ module timer_controller(
 	wire [31:0]	WMASK_REG;	/* Configuration Register Data Write Mask */
 	wire [31:0] BASE_ADDR;	/* */
 	wire [31:0] MAX_ADDR;	/* */
+	wire			tmr_tick;	/* 10 MHz counter clock enable (CLK/5) */
 
 /*****Registers****************************************************************/
 	
@@ -87,6 +88,7 @@ module timer_controller(
 	reg			updateh_tf;		/* Update Free Counter High */
 	reg			updatel_td;		/* Update Down Counter Low */
 	reg			updatel_tf;		/* Update Free Counter Low */
+	reg [2:0]	tmr_div;			/* Divide 50 MHz CLK into 10 MHz enable */
 
 /*****Parameters****************************************************************/
 
@@ -148,6 +150,7 @@ module timer_controller(
 		updatel_tf = 1'b0;
 		updateh_td = 1'b0;
 		updateh_tf = 1'b0;
+		tmr_div = 3'b0;
 	end
 
 /*********************************************************************/
@@ -158,6 +161,7 @@ module timer_controller(
 	assign STATUS = control;
 	assign TDIRQ = irq_td & control[T_ENABLE] & control[TD_INT_ENABLE] & ~clr;
 	assign TFIRQ = irq_tf & control[T_ENABLE] & control[TF_INT_ENABLE] & ~clr;
+	assign tmr_tick = (tmr_div == 3'd4);
 
 /*****Address Decoding****************************************************************/
 
@@ -234,24 +238,40 @@ module timer_controller(
 
 /*********************************************************************/
 		
+	/* Single-clock timer core.  The legacy 10 MHz TMRCLK clock domain is
+	   replaced by a 5-cycle clock enable (tmr_tick) derived from CLK; all
+	   sequential state uses nonblocking assignments on CLK.  The TMRCLK
+	   port is kept only for module-interface compatibility and is unused. */
+
+	always@(posedge CLK)
+	begin
+		if (RESET == 1'b0)
+			tmr_div <= 3'd0;
+		else if (tmr_div == 3'd4)
+			tmr_div <= 3'd0;
+		else
+			tmr_div <= tmr_div + 3'd1;
+	end
+
 	always@(posedge CLK)
 	begin
 		if (RESET == 1'b0)
 		begin
 			/* Reset */
-			data_in_m_reg = 32'b0;
-			men_reg = 1'b0;
-			reg_m_0_reg = 32'b0;
-			reg_m_reg = 32'b0;
+			data_in_m_reg <= 32'b0;
+			men_reg <= 1'b0;
+			reg_m_0_reg <= 32'b0;
+			reg_m_reg <= 32'b0;
+			dnecnt <= 4'b1111;
 		end
 		else
 		begin
 			/* Latch Signals */
-			data_in_m_reg = DATA_IN_M;
-			dnecnt = {dnecnt[2:0],dner};
-			men_reg = MEN;
-			reg_m_0_reg = REG_M_0;
-			reg_m_reg = REG_M;
+			data_in_m_reg <= DATA_IN_M;
+			dnecnt <= {dnecnt[2:0],dner};
+			men_reg <= MEN;
+			reg_m_0_reg <= REG_M_0;
+			reg_m_reg <= REG_M;
 		end
 	end
 
@@ -260,43 +280,41 @@ module timer_controller(
 		casex({RESET,control[T_RESET],dnecnt[3],dner})
 			4'b0xxx	:		begin
 									/* Reset */
-									basetagr = 32'b0;
-									basetagr[TAGl:TAGr] = TAG;
-									clr = 1'b1;
-									control = 32'b0;
-									dner = 1'b1;
-									loaddown = 64'b0;
-									loadfree = 64'b0;
-									updateh_td = 1'b0;
-									updateh_tf = 1'b0;
-									updatel_td = 1'b0;
-									updatel_tf = 1'b0;
-									rst = 1'b1;
+									basetagr <= TAG;
+									clr <= 1'b1;
+									control <= 32'b0;
+									dner <= 1'b1;
+									loaddown <= 64'b0;
+									loadfree <= 64'b0;
+									updateh_td <= 1'b0;
+									updateh_tf <= 1'b0;
+									updatel_td <= 1'b0;
+									updatel_tf <= 1'b0;
+									rst <= 1'b1;
 								end
 			4'b11xx	:		begin
 									/* Soft Reset */
-									basetagr = 32'b0;
-									basetagr[TAGl:TAGr] = TAG;
-									clr = 1'b1;
-									control = 32'b0;
-									dner = 1'b1;
-									loaddown = 64'b0;
-									loadfree = 64'b0;
-									updateh_td = 1'b0;
-									updateh_tf = 1'b0;
-									updatel_td = 1'b0;
-									updatel_tf = 1'b0;
-									rst = 1'b1;
+									basetagr <= TAG;
+									clr <= 1'b1;
+									control <= 32'b0;
+									dner <= 1'b1;
+									loaddown <= 64'b0;
+									loadfree <= 64'b0;
+									updateh_td <= 1'b0;
+									updateh_tf <= 1'b0;
+									updatel_td <= 1'b0;
+									updatel_tf <= 1'b0;
+									rst <= 1'b1;
 								end
 			4'b1000	:		begin
 									/* Update Registers */
-									dner = 1'b1;
+									dner <= 1'b1;
 									if (men_reg & OE)
 									begin
 										casex(ADDR_IN[BASEr-1:0])
 											CONTROLREG	:	begin
 																	/* Clear Interrupt */
-																	if (irq_td || irq_tf) clr = 1'b1;
+																	if (irq_td || irq_tf) clr <= 1'b1;
 																end
 											default		:	begin
 																	/* Do Nothing */
@@ -309,31 +327,31 @@ module timer_controller(
 										casex(ADDR_IN[BASEr-1:0])
 											BASETAGREG			:	begin
 																			/* Update Basetag Register */
-																			basetagr = {(data_in_m_reg[31:TAGl+1] | reg_m_reg[31:TAGl+1]),basetagr[TAGl:TAGr]};
+																			basetagr <= {(data_in_m_reg[31:TAGl+1] | reg_m_reg[31:TAGl+1]),basetagr[TAGl:TAGr]};
 																		end
 											CONTROLREG 			:	begin
 																			/* Update Control Register */
-																			control = {(data_in_m_reg[31:12] | reg_m_reg[31:12]),control[11:8],(data_in_m_reg[7:0] | reg_m_reg[7:0])};
+																			control <= {(data_in_m_reg[31:12] | reg_m_reg[31:12]),control[11:8],(data_in_m_reg[7:0] | reg_m_reg[7:0])};
 																		end
 											DOWNCOUNT_HIGH		:	begin
 																			/* Update Down Counter High Register */
-																			loaddown[63:32] = data_in_m_reg | reg_m_reg;
-																			updateh_td = 1'b1;
+																			loaddown[63:32] <= data_in_m_reg | reg_m_reg;
+																			updateh_td <= 1'b1;
 																		end
 											DOWNCOUNT_LOW		:	begin
 																			/* Update Down Counter Low Register */
-																			loaddown[31:0] = data_in_m_reg | reg_m_reg;
-																			updatel_td = 1'b1;
+																			loaddown[31:0] <= data_in_m_reg | reg_m_reg;
+																			updatel_td <= 1'b1;
 																		end
 											FREECOUNT_HIGH		:	begin
 																			/* Update Free Counter High Register */
-																			loadfree[63:32] = data_in_m_reg | reg_m_reg;
-																			updateh_tf = 1'b1;
+																			loadfree[63:32] <= data_in_m_reg | reg_m_reg;
+																			updateh_tf <= 1'b1;
 																		end
 											FREECOUNT_LOW		:	begin
 																			/* Update Free Counter Low Register */
-																			loadfree[31:0] = data_in_m_reg | reg_m_reg;
-																			updatel_tf = 1'b1;
+																			loadfree[31:0] <= data_in_m_reg | reg_m_reg;
+																			updatel_tf <= 1'b1;
 																		end
 											default				:	begin
 																			/* Do Nothing */
@@ -347,169 +365,148 @@ module timer_controller(
 									if (SRT & men_reg)
 									begin
 										/* Request Recognized */
-										dner = 1'b0;
+										dner <= 1'b0;
 									end
 									if (clr && (~irq_td && ~irq_tf))
 									begin
 										/* Interrupt Cleared */
-										clr = 1'b0;
+										clr <= 1'b0;
 									end
 									if ((downcount == 64'b0) && (freecount == 64'b0) && (rst))
 									begin
 										/* Reset Counters */
-										rst = 1'b0;
+										rst <= 1'b0;
 									end
 									if (downcount[31:0] == loaddown[31:0])
 									begin
 										/* Down Counter Low Register Updated */
-										updatel_td = 1'b0;
+										updatel_td <= 1'b0;
 									end
 									if (freecount[31:0] == loadfree[31:0])
 									begin
 										/* Free Counter Low Register Updated */
-										updatel_tf = 1'b0;
+										updatel_tf <= 1'b0;
 									end
 									if (downcount[63:32] == loaddown[63:32])
 									begin
 										/* Down Counter High Register Updated */
-										updateh_td = 1'b0;
+										updateh_td <= 1'b0;
 									end
 									if (freecount[63:32] == loadfree[63:32])
 									begin
 										/* Free Counter High Register Updated */
-										updateh_tf = 1'b0;
+										updateh_tf <= 1'b0;
 									end
-									if (irq_td)
-									begin
-										/* Down Counter Interrupt */
-										control[TD_INT] = 1'b1;
-									end
-									else
-									begin
-										control[TD_INT] = 1'b0;
-									end
-									if (irq_tf)
-									begin
-										/* Free Counter Interrupt */
-										control[TF_INT] = 1'b1;
-									end
-									else
-									begin
-										control[TF_INT] = 1'b0;
-									end
-									if (ovf_td)
-									begin
-										/* Down Counter Overflow */
-										control[TD_OVERFLOW] = 1'b1;
-									end
-									else
-									begin
-										control[TD_OVERFLOW] = 1'b0;
-									end
-									if (ovr_td)
-									begin
-										/* Down Counter Overrun */
-										control[TD_OVERRUN] = 1'b1;
-									end
-									else
-									begin
-										control[TD_OVERRUN] = 1'b0;
-									end
+									control[TD_INT] <= irq_td;
+									control[TF_INT] <= irq_tf;
+									control[TD_OVERFLOW] <= ovf_td;
+									control[TD_OVERRUN] <= ovr_td;
 								end
 			default	:		begin
 									/* Do Nothing */
 								end
 		endcase
 	end
-	
-	/* Free Counter */
-	always@(posedge TMRCLK)
+
+	/* Free Counter: advances on the 10 MHz tmr_tick enable */
+	always@(posedge CLK)
 	begin
-		if (rst)
+		if (tmr_tick)
 		begin
-			/* Reset */
-			irq_tf = 1'b0;
-			freecount = 64'b0;
-		end
-		else
-		begin
-			if (updatel_tf || updateh_tf)
+			if (rst)
 			begin
-				/* Update Counter */
-				if (updatel_tf) freecount[31:0] = loadfree[31:0];
-				if (updateh_tf) freecount[63:32] = loadfree[63:32];
+				/* Reset */
+				irq_tf <= 1'b0;
+				freecount <= 64'b0;
 			end
 			else
 			begin
-				if (control[T_ENABLE])
+				if (updatel_tf || updateh_tf)
 				begin
-					if ((clr) && (irq_tf))
+					/* Update Counter */
+					if (updatel_tf) freecount[31:0] <= loadfree[31:0];
+					if (updateh_tf) freecount[63:32] <= loadfree[63:32];
+				end
+				else
+				begin
+					if (control[T_ENABLE])
 					begin
-						/* Clear Interrupt */
-						irq_tf = 1'b0;
+						if (freecount == 64'hffffffffffffffff)
+						begin
+							/* Set Interrupt */
+							irq_tf <= 1'b1;
+						end
+						else if ((clr) && (irq_tf))
+						begin
+							/* Clear Interrupt */
+							irq_tf <= 1'b0;
+						end
+						/* Increment Counter */
+						freecount <= freecount + 64'd1;
 					end
-					if (freecount == 64'hffffffffffffffff)
-					begin
-						/* Set Interrupt */
-						irq_tf = 1'b1;
-					end
-					/* Increment Counter */
-					freecount = freecount + 1;
 				end
 			end
 		end
 	end
-	
-	/* Down Counter */
-	always@(posedge TMRCLK)
+
+	/* Down Counter: advances on the 10 MHz tmr_tick enable */
+	always@(posedge CLK)
 	begin
-		if (rst)
+		if (tmr_tick)
 		begin
-			/* Reset */
-			irq_td = 1'b0;
-			ovr_td = 1'b0;
-			ovf_td = 1'b0;
-			downcount = 64'b0;
-		end
-		else
-		begin
-			if (updatel_td || updateh_td)
+			if (rst)
 			begin
-				/* Update Counter */
-				if (updatel_td) downcount[31:0] = loaddown[31:0];
-				if (updateh_td) downcount[63:32] = loaddown[63:32];
+				/* Reset */
+				irq_td <= 1'b0;
+				ovr_td <= 1'b0;
+				ovf_td <= 1'b0;
+				downcount <= 64'b0;
 			end
 			else
 			begin
-				if (control[T_ENABLE])
+				if (updatel_td || updateh_td)
 				begin
-					if ((clr) && (irq_td))
+					/* Update Counter */
+					if (updatel_td) downcount[31:0] <= loaddown[31:0];
+					if (updateh_td) downcount[63:32] <= loaddown[63:32];
+				end
+				else
+				begin
+					if (control[T_ENABLE])
 					begin
-						/* Clear Interrupt */
-						irq_td = 1'b0;
-						ovf_td = 1'b0;
-						ovr_td = 1'b0;
+						if ((clr) && (irq_td))
+						begin
+							/* Clear Interrupt */
+							irq_td <= 1'b0;
+							ovf_td <= 1'b0;
+							ovr_td <= 1'b0;
+							if (downcount == 64'b0)
+								irq_td <= 1'b1;
+						end
+						else
+						begin
+							if (ovf_td & (downcount == loaddown))
+							begin
+								/* Set Overrun */
+								ovr_td <= 1'b1;
+							end
+							if (irq_td & (downcount == loaddown))
+							begin
+								/* Set Overflow */
+								ovf_td <= 1'b1;
+							end
+							if (downcount == 64'b0)
+							begin
+								/* Set Interrupt */
+								irq_td <= 1'b1;
+							end
+						end
+						/* Decrement Counter */
+						downcount <= downcount - 64'd1;
 					end
-					if (ovf_td & (downcount == loaddown))
-					begin
-						/* Set Overrun */
-						ovr_td = 1'b1;
-					end
-					if (irq_td & (downcount == loaddown))
-					begin
-						/* Set Overflow */
-						ovf_td = 1'b1;
-					end
-					if (downcount == 64'b0)
-					begin
-						/* Set Interrupt */
-						irq_td = 1'b1;
-					end
-					/* Decrement Counter */
-					downcount = downcount - 1;
 				end
 			end
 		end
 	end
-	
+
 endmodule
