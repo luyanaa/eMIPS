@@ -1,0 +1,84 @@
+[bbname return]
+MIPSBE
+[encoding]
+[v1=v0+8]b26.6:c011111;b21.5:r1;b16.5:r2;b0.16:v1;
+[code 12]
+1000228c
+8004000
+18002124
+[disasm]
+lw      r2,10(r1)
+jr      r2
+addiu   r1,r1,18
+[registers 3]
+0,29,31
+[values 2]
+{0,6,10}
+{8,6,18}
+
+[bbname __ull_div]
+MIPSBE
+[encoding]
+[r1=r2+1;r3=r0+11;r5=r4+1;r6=r5+1]b26.6:c011110;b21.5:r4;b16.5:r2;b0.16:v0;
+[code 48]
+40080100
+c21f0200
+25082300
+40100200
+c21f0400
+25104300
+40200400
+c21f0500
+25208300
+2b182600
+5000310
+40280500
+[disasm]
+sll	r1,r1,1
+srl	r3,r2,31
+or	r1,r1,r3
+sll	r2,r2,1
+srl	r3,r4,31
+or	r2,r2,r3
+sll	r4,r4,1
+srl	r3,r5,31
+or	r4,r4,r3
+sltu	r3,r1,r6
+beq	r0,r3,40
+sll	r5,r5,1
+[registers 7]
+0,9,8,11,4,5,6
+[valuess 1]
+{40,11,5}
+
+
+[bbname R_DrawColumnLoop_c]
+MIPSBE
+[encoding]
+[r7=r0+4;r4=r0+5;r3=r0+6;r1=r0+7]b26.6:c011101;b21.5:r5;b16.5:r6;b11.5:r8;b6.5:r9;b0.6:c000000;
+[code 44]
+3140100
+7f004230
+21106200
+4290
+21108200
+4290
+21082500
+ffffc624
+e2a0
+f6ffc814
+2138e900
+[disasm]
+sra	r2,r1,16
+andi	r2,r2,7f
+addu	r2,r3,r2
+lbu	r2,0(r2)
+addu	r2,r4,r2
+lbu	r2,0(r2)
+addu	r1,r1,r5
+addiu	r6,r6,-1
+sb	r2,0(r7)
+bne	r6,r8,0
+addu	r7,r7,r9
+[registers 10]
+0,7,2,6,5,10,3,4,8,9

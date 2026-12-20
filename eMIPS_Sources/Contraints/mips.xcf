@@ -1,0 +1,114 @@
+#* Copyright (c) Microsoft Corporation. All rights reserved.			*#/
+
+#*********************************************************************#
+#* Company:		Microsoft Research (MSR)										*#
+#*					Microsoft Corporation											*#
+#* Group:		Embedded Systems Group											*#
+#* Engineer: 	Richard Neil Pittman												*#
+#*																							*#
+#* Project Name:	eMIPS Dynamically Extensible Processor					*#
+#* Design Name:	eMIPSv1															*#
+#* Constraint File Name:	mips.xcf												*#
+#* Target Devices:	Xilinx Virtex 4 FPGA (xc4vlx25-10ff668)			*#
+#* Tool versions:		8.2i sp 3 and 8.2i sp1 PR								*#
+#* Description:																		*#
+#*																							*#
+#* Dependencies:																		*#
+#*																							*#
+#* Revision:																			*#
+#* Revision	0.0	-	Pre Release													*#
+#* Revision	1.0	-	First General Release									*#
+#* Revision	1.1	-	Bug Fixes, see Manual									*#
+#* Additional Comments:																*#
+#*																							*#
+#*********************************************************************#
+
+#*****Timing Constraints****************************************************************#
+
+# Clocks #
+NET "CLK" TNM_NET = "CLK";
+TIMESPEC "TS_CLK" = PERIOD "CLK" 10 ns;
+NET "USARTCLK" TNM_NET = "USARTCLK";
+TIMESPEC "TS_USARTCLK" = PERIOD "USARTCLK" 10 ns;
+NET "MEMCLK" TNM_NET = "MEMCLK";
+TIMESPEC "TS_MEMCLK" = PERIOD "MEMCLK" 10 ns;
+NET "SYSCLK" TNM_NET = "SYSCLK";
+TIMESPEC "TS_SYSCLK" = PERIOD "SYSCLK" 10 ns;
+NET "SRAMCLK_INT" TNM_NET = "SRAMCLK_INT";
+TIMESPEC "TS_SRAMCLK_INT" = PERIOD "SRAMCLK_INT" 10 ns;
+NET "SYSCLKD10" TNM_NET = "SYSCLKD10";
+TIMESPEC "TS_SYSCLKD10" = PERIOD "SYSCLKD10" 100 ns;
+NET "CLK_IN_PER_BUF" TNM_NET = "CLK_IN_PER_BUF";
+TIMESPEC "TS_CLK_IN_PER_BUF" = PERIOD "CLK_IN_PER_BUF" 20 ns;
+
+NET "SRAMCLK_FB" FEEDBACK = 0.3 ns NET "SRAMCLK" ;
+
+# Serial IO #
+NET "RX" TNM = SERIAL_TO_SETUP;
+TIMESPEC TS_SERIAL_TO_SETUP = FROM "SERIAL_TO_SETUP" TO "FFS" 8 ns;
+NET "TX" TNM = SERIAL_TO_PAD;
+TIMESPEC TS_SERIAL_TO_PAD = FROM "USARTCLK" TO "SERIAL_TO_PAD" 8 ns;
+
+# GPIO #
+NET "GPIO<*>" TNM = GPIO_TO_SETUP;
+TIMESPEC TS_GPIO_TO_SETUP = FROM "GPIO_TO_SETUP" TO "FFS" 8 ns;
+NET "GPIO<*>" TNM = GPIO_TO_PAD;
+TIMESPEC TS_GPIO_TO_PAD = FROM "MEMCLK" TO "GPIO_TO_PAD" 8 ns;
+
+# Peripheral Bus #
+NET "PDATA<*>" TNM = PER_TO_SETUP;
+NET "IRQ_SYSACE" TNM = PER_TO_SETUP;
+NET "BRDY" TNM = PER_TO_SETUP;
+TIMESPEC TS_PER_TO_SETUP = FROM "PER_TO_SETUP" TO "FFS" 3 ns;
+NET "PDATA<*>" TNM = PER_TO_PAD;
+NET "PADDR_OUT<*>" TNM = PER_TO_PAD;
+NET "NCE_SYSACE" TNM = PER_TO_PAD;
+NET "NWE_PER" TNM = PER_TO_PAD;
+NET "NOE_PER" TNM = PER_TO_PAD;
+TIMESPEC TS_PER_TO_PAD = FROM "CLK_IN_PER_BUF" TO "PER_TO_PAD" 8 ns;
+
+# Memory Bus #
+NET "NADVLD" TNM = SRAM_CLOCK_TO_PAD;
+NET "MODE" TNM = SRAM_CLOCK_TO_PAD;
+NET "NCE_SRAM" TNM = SRAM_CLOCK_TO_PAD;
+NET "NOE_MEM" TNM = SRAM_CLOCK_TO_PAD;
+NET "NWE_MEM" TNM = SRAM_CLOCK_TO_PAD;
+NET "DATA_PAR<*>" TNM = SRAM_CLOCK_TO_PAD;
+NET "MADDR_OUT<*>" TNM = SRAM_CLOCK_TO_PAD;
+NET "MDATA<*>" TNM = SRAM_CLOCK_TO_PAD;
+NET "NBW<*>" TNM = SRAM_CLOCK_TO_PAD;
+NET "ZZ" TNM = SRAM_CLOCK_TO_PAD;
+NET "CE_FLASH" TNM = SRAM_CLOCK_TO_PAD;
+NET "NRP" TNM = SRAM_CLOCK_TO_PAD;
+NET "BYTE" TNM = SRAM_CLOCK_TO_PAD;
+NET "BYTESEL" TNM = SRAM_CLOCK_TO_PAD;
+TIMESPEC TS_SRAM_CLOCK_TO_PAD = FROM "SRAMCLK_INT" TO "SRAM_CLOCK_TO_PAD" 8 ns;
+NET "DATA_PAR<*>" TNM = SRAM_PAD_TO_SETUP;
+NET "MDATA<*>" TNM = SRAM_PAD_TO_SETUP;
+TIMESPEC TS_SRAM_PAD_TO_SETUP = FROM "SRAM_PAD_TO_SETUP" TO "FFS" 3 ns;
+
+# Clock Domains #
+
+NET "SYSCLK" TNM_NET = "TG_SYSTEM";
+TIMESPEC "TS_SYSTEM_TO_ALL" = FROM "TG_SYSTEM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SYSTEM" = FROM "FFS" TO "TG_SYSTEM" 5 ns;
+
+NET "SYSCLKD10" TNM_NET = "TG_TIMER";
+TIMESPEC "TS_TIMER_TO_ALL" = FROM "TG_TIMER" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_TIMER" = FROM "FFS" TO "TG_TIMER" 5 ns;
+
+NET "CLK_IN_PER_BUF" TNM_NET = "TG_SYSACE";
+TIMESPEC "TS_SYSACE_TO_ALL" = FROM "TG_SYSACE" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SYSACE" = FROM "FFS" TO "TG_SYSACE" 5 ns;
+
+NET "SRAMCLK_INT" TNM_NET = "TG_SRAM";
+TIMESPEC "TS_SRAM_TO_ALL" = FROM "TG_SRAM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SRAM" = FROM "FFS" TO "TG_SRAM" 5 ns;
+
+NET "MEMCLK" TNM_NET = "TG_MEM";
+TIMESPEC "TS_MEM_TO_ALL" = FROM "TG_MEM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_MEM" = FROM "FFS" TO "TG_MEM" 5 ns;
+
+NET "USARTCLK" TNM_NET = "TG_USART";
+TIMESPEC "TS_USART_TO_ALL" = FROM "TG_USART" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_USART" = FROM "FFS" TO "TG_USART" 5 ns;

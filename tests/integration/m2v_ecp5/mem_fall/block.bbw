@@ -1,0 +1,19 @@
+[bbname blk_0]
+MIPSBE
+[encoding]
+b26.6:c011111;b21.5:r1;b16.5:r2;b0.16:c0000000000000000;
+[code 20]
+228c
+c004224
+40022ac
+19000014
+0
+[disasm]
+lw	r2,0(r1)
+addiu	r2,r2,0xc
+sw	r2,4(r1)
+bne	r0,r0,74
+nop
+[registers 3]
+0,4,2
+

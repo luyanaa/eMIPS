@@ -1,0 +1,84 @@
+#* Copyright (c) Microsoft Corporation. All rights reserved.			*#/
+
+#*********************************************************************#
+#* Company:		Microsoft Research (MSR)										*#
+#*					Microsoft Corporation											*#
+#* Group:		Embedded Systems Group											*#
+#* Engineer: 	Richard Neil Pittman												*#
+#*																							*#
+#* Project Name:	eMIPS Dynamically Extensible Processor					*#
+#* Design Name:	eMIPSv1															*#
+#* Constraint File Name:	mips_base.xcf										*#
+#* Target Devices:	Xilinx Virtex 4 FPGA (xc4vlx25-10ff668)			*#
+#* Tool versions:		8.2i sp 3 and 8.2i sp1 PR								*#
+#* Description:																		*#
+#*																							*#
+#* Dependencies:																		*#
+#*																							*#
+#* Revision:																			*#
+#* Revision	0.0	-	Pre Release													*#
+#* Revision	1.0	-	First General Release									*#
+#* Revision	1.1	-	Bug Fixes, see Manual									*#
+#* Additional Comments:																*#
+#*																							*#
+#*********************************************************************#
+
+#*****Timing Constraints****************************************************************#
+
+# Clocks #
+NET "USARTCLK" TNM_NET = "USARTCLK";
+TIMESPEC "TS_USARTCLK" = PERIOD "USARTCLK" 10 ns;
+NET "MEMCLK" TNM_NET = "MEMCLK";
+TIMESPEC "TS_MEMCLK" = PERIOD "MEMCLK" 10 ns;
+NET "MEMCLK2" TNM_NET = "MEMCLK2";
+TIMESPEC "TS_MEMCLK2" = PERIOD "MEMCLK2" 10 ns;
+NET "SYSCLK" TNM_NET = "SYSCLK";
+TIMESPEC "TS_SYSCLK" = PERIOD "SYSCLK" 10 ns;
+NET "SRAMCLK" TNM_NET = "SRAMCLK";
+TIMESPEC "TS_SRAMCLK" = PERIOD "SRAMCLK" 10 ns;
+NET "BRAMCLK" TNM_NET = "BRAMCLK";
+TIMESPEC "TS_BRAMCLK" = PERIOD "BRAMCLK" 10 ns;
+NET "FLASHCLK" TNM_NET = "FLASHCLK";
+TIMESPEC "TS_FLASHCLK" = PERIOD "FLASHCLK" 10 ns;
+NET "TMRCLK" TNM_NET = "TMRCLK";
+TIMESPEC "TS_TMRCLK" = PERIOD "TMRCLK" 100 ns;
+NET "CLK_IN_PER" TNM_NET = "CLK_IN_PER";
+TIMESPEC "TS_CLK_IN_PER" = PERIOD "CLK_IN_PER" 20 ns;
+
+# Clock Domains #
+
+NET "SYSCLK" TNM_NET = "TG_SYSTEM";
+TIMESPEC "TS_SYSTEM_TO_ALL" = FROM "TG_SYSTEM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SYSTEM" = FROM "FFS" TO "TG_SYSTEM" 5 ns;
+
+NET "USARTCLK" TNM_NET = "TG_USART";
+TIMESPEC "TS_USART_TO_ALL" = FROM "TG_USART" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_USART" = FROM "FFS" TO "TG_USART" 5 ns;
+
+NET "TMRCLK" TNM_NET = "TG_TIMER";
+TIMESPEC "TS_TIMER_TO_ALL" = FROM "TG_TIMER" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_TIMER" = FROM "FFS" TO "TG_TIMER" 5 ns;
+
+NET "CLK_IN_PER" TNM_NET = "TG_SYSACE";
+TIMESPEC "TS_SYSACE_TO_ALL" = FROM "TG_SYSACE" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SYSACE" = FROM "FFS" TO "TG_SYSACE" 5 ns;
+
+NET "SRAMCLK" TNM_NET = "TG_SRAM";
+TIMESPEC "TS_SRAM_TO_ALL" = FROM "TG_SRAM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_SRAM" = FROM "FFS" TO "TG_SRAM" 5 ns;
+
+NET "BRAMCLK" TNM_NET = "TG_BRAM";
+TIMESPEC "TS_BRAM_TO_ALL" = FROM "TG_BRAM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_BRAM" = FROM "FFS" TO "TG_BRAM" 5 ns;
+
+NET "FLASHCLK" TNM_NET = "TG_FLASH";
+TIMESPEC "TS_FLASH_TO_ALL" = FROM "TG_FLASH" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_FLASH" = FROM "FFS" TO "TG_FLASH" 5 ns;
+
+NET "MEMCLK" TNM_NET = "TG_MEM";
+TIMESPEC "TS_MEM_TO_ALL" = FROM "TG_MEM" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_MEM" = FROM "FFS" TO "TG_MEM" 5 ns;
+
+NET "MEMCLK2" TNM_NET = "TG_MEM2";
+TIMESPEC "TS_MEM2_TO_ALL" = FROM "TG_MEM2" TO "FFS" 5 ns;
+TIMESPEC "TS_ALL_TO_MEM2" = FROM "FFS" TO "TG_MEM2" 5 ns;

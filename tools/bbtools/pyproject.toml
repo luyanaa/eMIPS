@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bbtools-ng"
+version = "1.0.0"
+description = "Clean-room Python replacement for the eMIPS BBTools (BBS/BBW/MIPS)"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+bbfind = "bbtools.__main__:bbfind_main"
+bbdump = "bbtools.__main__:bbdump_main"
+bbmatch = "bbtools.__main__:bbmatch_main"
+bbsort = "bbtools.__main__:bbsort_main"
+bbselect = "bbtools.__main__:bbselect_main"
+bbcat = "bbtools.__main__:bbcat_main"
+bbmerge = "bbtools.__main__:bbmerge_main"
+bbuniq = "bbtools.__main__:bbuniq_main"
+bbrewrite = "bbtools.__main__:bbrewrite_main"
+bbsprof = "bbtools.__main__:bbsprof_main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["bbtools*"]

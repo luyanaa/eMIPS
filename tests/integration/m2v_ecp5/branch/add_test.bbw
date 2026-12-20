@@ -1,0 +1,15 @@
+[bbname blk_0]
+MIPSBE
+[encoding]
+b26.6:c011111;b21.5:r1;b16.5:r2;b11.5:r3;b6.5:r4;b0.6:c000000;
+[code 12]
+21182200
+8008000
+0
+[disasm]
+addu	r3,r1,r2
+jr	r4
+nop
+[registers 5]
+0,4,5,2,31
+
