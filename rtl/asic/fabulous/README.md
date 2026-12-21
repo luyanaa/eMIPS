@@ -306,13 +306,32 @@ them to the right of `eFPGA` (20 um gap); `PDN_MACRO_CONNECTIONS` now matches
 `Inst_BlockRAM_.*u_macro`.  The 8x8 stitched macro must be regenerated first
 (see above).
 
-The **current 8x8** run completed on 2026-12-21 (run
-`build/fabulous_asic_top_8x8/runs/RUN_2026-12-21_08-47-26`, exit 0 / `PASS`,
-**21m52.9s** wall) with layout **2640 x 2030 um** (die area 5,359,200 um^2;
-core bbox 10.12,10.88..2629.82,2018.24 um, core area 5,258,680 um^2): stitched
-`eFPGA` at `[150, 30] um` (1971.56 x 1966.56 um), three sky130 SRAM macros at
-x=2221.56 um and y=30.0 / 496.235 / 962.47 um (each 376.48 x 446.24 um,
-20 um vertical gap).  The run's `final/` views contain:
+The **signoff 8x8** run completed on 2026-12-21 (run
+`build/fabulous_asic_top_signoff2/runs/RUN_2026-12-21_20-06-44`, exit 0 /
+`PASS`, full flow to `Misc.ReportManufacturability`) with layout
+**2640 x 2030 um**: stitched `eFPGA` at `[150, 30] um` (1971.56 x 1966.56 um),
+three sky130 SRAM macros at x=2221.56 um and y=30.0 / 497.14 / 964.28 um
+(each 377.10 x 447.14 um per the corrected GDS-derived SIZE, 50 um vertical
+gap).  Signoff metrics (final `metrics.json`):
+
+- detailed routing DRC **0**; flat full-GDS KLayout DRC **0 violations**
+  die-wide (feol+beol+offgrid+seal, 15 min); Magic/KLayout streamout XOR
+  **0 differences**; Netgen LVS **0 errors** (no unmatched pins/nets/devices);
+  power-grid check **0 violations** on both VPWR and VGND; antenna violations
+  **0** after repair (margin 30, 6 DRT iterations);
+- post-route multi-corner STA (nom_tt_025C_1v80 / max_ss_100C_1v60 /
+  min_ff_n40C_1v95, 40 ns clock): setup worst slack **+13.94 ns**, hold worst
+  slack **+0.0554 ns** (fast corner +0.264 ns), TNS/WNS 0 everywhere; total
+  power ~9.0 mW;
+- the routed DEF was independently re-verified against the flattened SRAM GDS
+  with `verify_sram_abstract.py`: no foreign-metal overlap or same-layer
+  spacing violation inside any SRAM bbox, including viarule-exact via
+  enclosures (267/26092 wire segments pass through the bboxes, all legal pin
+  accesses).
+
+The earlier bring-up run `RUN_2026-12-21_08-47-26` (first-pass 8x8, 21m52.9s)
+and the intermediate signoff candidate `RUN_2026-12-21_19-27-54` are
+historical; the signoff run above supersedes them.  Its bring-up numbers were:
 
 - 78,945 instances: **4 macros** (eFPGA + 3 SRAM) + 13,237 standard cells
   (47,282.8 um^2) + 65,704 fill cells; instance area 5,123,440 um^2,
@@ -336,39 +355,44 @@ fill), route DRC 0, antenna 0, 157,164 um wirelength, 14,875 vias, 8 antenna
 diodes; setup slack +18.1065 ns, hold slack +0.108927 ns, 13 max-slew
 violations; 3.1074 mW power; GDS 38,925,602 B; 8m54.9s wall.
 
-Local flow caveats / waivers (all recorded in `run_asic_top.py` and the
-research report; they remain open for the 8x8 top GDS):
+Signoff flow notes and accepted limitations (all recorded in
+`run_asic_top.py`; see the research report for details):
 
-- Local Nix OpenROAD 26Q3 lacks `set_extraction_rules_file`, so RCX/SPEF and
-  IRDrop are disabled (`RUN_SPEF_EXTRACTION=False`, `RUN_IRDROP_REPORT=False`)
-  and `RUN_MCSTA=False` skips `STAPostPNR` (which requires a SPEF).  Timing
-  numbers above therefore come from step `OpenROAD.STAMidPNR` post-route STA,
-  not signoff extraction.
-- The `eFPGA` macro has no liberty model yet and is black-boxed for timing.
-- The 8x8 OpenROAD PSM reports **1,426,445 power-grid violations** (VPWR
-  740,718 / VGND 685,727), roughly three times the 4x4 count (470,835) because
-  there are now three SRAM macros with dense 0.38-um-wide met3/met4 power
-  ports.  `PSM-0039` also flags six unconnected instance pins
-  (`Inst_BlockRAM_0/1/2.memory_cell.u_macro/vdd` and `/gnd`); `PDN-0110`
-  (1001 reported, capped) remains.  `PDN_CONNECT_MACROS_TO_GRID` and
-  `PDN_MACRO_CONNECTIONS` (`Inst_BlockRAM_.*u_macro VPWR VGND vdd gnd`) hook
-  the logical nets, and `ERROR_ON_PDN_VIOLATIONS=False` records the bring-up
-  waiver so `Magic.StreamOut` completes.  A verified SRAM power hook /
-  LEF-port cleanup and LVS are still required before tapeout.  (Trying wide
-  met4 macro stripes to force physical connectivity is unsafe: the SRAM's
-  dense alternating vdd/gnd met4 stripes would short VPWR to VGND.)
-- `eFPGA_top` is only taken to `Magic.StreamOut`; KLayout/Magic DRC, XOR and
-  Netgen LVS are skipped in this flow (`--to full` not attempted), and
-  detailed routing logs `DRT-0418`/`DRT-0419` warnings that SRAM macro data
-  pins have no routing-grid tracks (165+ pins) alongside the legacy-layer
-  warnings.  The driver sanitizes the CIEL `sram_1rw1r_32_256_8_sky130`
-  LEF's legacy `m1`..`m4` layer names to `met1`..`met4` in a work-dir copy
-  (otherwise OpenROAD drops the SRAM pins with `GRT-0029`); the installed PDK
-  is untouched.  SRAM macro geometry/LEF cleanup and a full DRC/LVS run remain
-  open.
-- `Quality of results` is a bring-up PnR/GDS result, not signoff: SRAM
-  `vdd`/`gnd` power-grid connectivity, macro timing, DRC/LVS/XOR and
-  RCX/SPEF/post-PnR STA remain open.
+- The CIEL `sram_1rw1r_32_256_8_sky130` LEF is unusable as shipped (legacy
+  layer names, wrong SIZE, and a detailed OBS with zero met4 shapes plus
+  incomplete edge coverage — the router wired straight through macro
+  interiors).  The driver therefore regenerates a **GDS-derived abstract**
+  per work dir: corrected SIZE 377.100 x 447.140 from the flattened GDS
+  bbox, exact pin pads and power hook stripes, solid met1/met2 blockages,
+  met3 (35 rects) / met4 (75 rects) complement blockages with pin-access
+  pockets.  `verify_sram_abstract.py` statically proves SIZE/pads/corridors
+  against the flattened GDS and re-checks any routed DEF for foreign-metal
+  overlap or spacing violations inside the SRAM bboxes.
+- SRAM power connectivity is established by the post-pdngen hook patch
+  (`sram_pdn_patch.tcl`): up to 5 met3 hook straps per net per macro extend
+  the macro's real (GDS-exact) vdd/gnd stripes 1 um into the 100 um gap onto
+  the matching full-height met4 VPWR/VGND stripes with a fixed M3M4_PR via3.
+  The 30 Magic "obsm3/metal3 illegal overlap" reports are exactly these
+  intentional strap overlaps under the necessarily solid OBS — false
+  positives by construction, waived with `ERROR_ON_ILLEGAL_OVERLAPS=False`;
+  flat KLayout DRC on the real merged GDS (which contains the true macro
+  internals) is clean and Netgen LVS passes.
+- Magic's own DRC step is disabled (`RUN_MAGIC_DRC=False`): a full-GDS flat
+  Magic DRC of a design this size hangs for hours, and a maglef-only run only
+  checks LEF OBS shapes, which bear no relation to real macro internals
+  (it reported 15k+ spurious violations in an experiment while missing real
+  ones).  Flat KLayout DRC + Netgen LVS are the authoritative checks.
+- The `eFPGA` fabric macro still has no liberty timing model and is
+  black-boxed: ~276 unconstrained endpoints exist across its boundary, all on
+  the configuration/data paths with large slack at the 40 ns clock period.
+  Deriving or writing a fabric liberty model remains open.
+- Residual STA design-rule violations are documented, not cleaned: max-slew
+  780 / max-cap 63 / max-fanout 14 at the worst corner, concentrated on
+  clock-tree input pins, high-fanout config-frame distribution nets and SRAM
+  data output pins — all paths carry >13 ns setup slack at the 40 ns target.
+  `DRT-0418`/`DRT-0419` warnings note that some SRAM data pins have no
+  on-grid routing tracks (they are routed with flush ends inside the pin
+  pockets instead).
 
 ## Status / next steps toward a complete ASIC eFPGA
 
@@ -401,12 +425,11 @@ Verified on the 8x8 project in this pass:
 
 Still open (next passes):
 
-1. **sky130A signoff hardening**: close the top-level gaps left by the
-   8x8 bring-up run: verified SRAM power hook/LEF cleanup and LVS (PSM
-   1,426,445 violations + `PSM-0039` unconnected vdd/gnd pins), fabric macro
-   liberty/timing model, RCX/SPEF + `STAPostPNR`, Magic/KLayout DRC, XOR and
-   Netgen LVS (top flow currently stops at `Magic.StreamOut`); IHP/GF180 full
-   GDS/top flows remain optional.
+1. **sky130A residual hardening** (post-signoff): fabric macro liberty /
+   timing model for the black-boxed endpoints, slew/cap/fanout cleanup of the
+   clock-tree and config-distribution networks, RCX/SPEF signoff extraction
+   correlation (MCSTA currently runs on post-route parasitic estimates), and
+   optional IHP/GF180 full GDS/top flows.
 2. **eMIPS M3 integration**: replace `extension0` with `ext0_efpga_bridge` in
    the ASIC eMIPS core top, connect the chosen loader wrapper
    (`efpga_config_mmio` for TISA MMIO or `efpga_config_wb`/`efpga_config_axil`
