@@ -23,15 +23,22 @@ BRAM wrappers).  See `rtl/asic/fabulous/README.md`.
 
 M3 prototype modules added in this pass:
 
-- `efpga_config_mmio.v`: EXT_CONFIG MMIO loader at `0xFFEE1000` (CTRL,
-  STATUS, FRAME_ADDR, DATA, COMMIT, SYNC registers; auto sync/frame mode;
-  160-frame bitstream verified).
+- `efpga_config_core.v`: bus-agnostic EXT_CONFIG loader core (valid/ready
+  request/response, CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/SYNC register map,
+  auto sync/frame mode, sticky partial-write error).
+- `efpga_config_mmio.v`: legacy eMIPS TISA-style wrapper at `0xFFEE1000`
+  (`SRT/OE/WE/DNE`).
+- `efpga_config_axil.v`: AXI4-Lite slave wrapper (independent AW/W capture,
+  single-outstanding, OKAY responses).
+- `efpga_config_wb.v`: Wishbone B4 classic single-cycle ACK wrapper
+  (active-high `RST_I`).
 - `ext0_efpga_bridge.v`: extension0 subset bridge for opcode 0x1E
   (`funct[1:0]` selects add/xor/and/or in the fabric CFU; ACK/GR/PCLK and
   register write port 1 handshake; memory/PC/exception/REWB tied off).
-- `tb/efpga_loader_tb.v`, `tb/efpga_bridge_tb.v`: Icarus tests run by
-  `rtl/asic/fabulous/run_m3_sim.sh` (loader + bridge + re-exposed RAM_IO +
-  8x8 CFU fabric, PASS in 1m03s).
+- `tb/efpga_loader_tb.v`, `tb/efpga_loader_axil_tb.v`,
+  `tb/efpga_loader_wb_tb.v`, `tb/efpga_bridge_tb.v`: Icarus tests run by
+  `rtl/asic/fabulous/run_m3_sim.sh` (legacy, AXI4-Lite and Wishbone loaders
+  around `efpga_config_core` + bridge + re-exposed RAM_IO + 8x8 CFU fabric).
 - `fabulous/Fabric/eFPGA_top_bridge.v` and `user_design/efpga_cfu_alu.v`:
   custom wrapper exposing 96-bit RAM2FAB_D_I / 96-bit FAB2RAM_D_O / 48-bit
   FAB2RAM_A_O / 24-bit FAB2RAM_C_O and the fabric ALU user design.
@@ -40,8 +47,9 @@ Next steps: regenerate the 8x8 sky130A stitch/top GDS (`run_gds.sh stitch`
 then `run_asic_top.py`, which now auto-instantiates 3 SRAM macros and checks
 the stitched LEF pin set), close top-level signoff (SRAM power hook/LVS,
 fabric timing model, RCX/SPEF/STA, DRC/XOR/LVS), and integrate the loader +
-bridge into the eMIPS core/memory_controller with wider CFU/memory/`load_return`
-semantics and runtime partial reconfiguration.
+bridge (or an AXI4-Lite/Wishbone wrapper) into the eMIPS core/memory_controller
+with wider CFU/memory/`load_return` semantics and runtime partial
+reconfiguration.
 
 ## Planned direction
 

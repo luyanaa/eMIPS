@@ -38,7 +38,7 @@ larger-fabric trade-offs and eMIPS interface constraints are in
 | `user_design/` | `seq4_counter.v` (4-bit counter, uses lower four of the 12 IO bits), `efpga_cfu_alu.v` (4-op 32-bit CFU ALU for the M3 bridge demo), `top_wrapper.v` containing both `top_wrapper` (seq4_counter to W_IO) and `coproc_wrapper` (efpga_cfu_alu to RAM_IO InPass/OutPass BELs; generated mapping), and `custom_prims.v`. |
 | `wrappers/` | PDK SRAM macro adapters (`fabulous_sram_macro` for sky130A, IHP SG13G2/CMOS5L, GF180MCU) plus `sram_macro_behav.v` for RTL simulation. `eFPGA_bb.v` (in this directory root, regenerated for the 8x8 `eFPGA` port list) is the blackbox port declaration used only by the top-level four-PDK ASIC synthesis experiment. |
 | `run_rtl_sim.sh` | Full RTL flow: compile `seq4_counter.v` (Yosys `synth_fabulous` + nextpnr-generic + `bit_gen`) and run the bitstream-upload simulation with Icarus Verilog. `--regen-fabric` runs `run_fab` first. |
-| `run_m3_sim.sh` | Compile both user designs (`seq4_counter`, `efpga_cfu_alu -top coproc_wrapper`) and run `efpga_loader_tb` + `efpga_bridge_tb` with the EXT_CONFIG loader and extension0 bridge. |
+| `run_m3_sim.sh` | Compile both user designs (`seq4_counter`, `efpga_cfu_alu -top coproc_wrapper`) and run the EXT_CONFIG loader tests (legacy eMIPS, AXI4-Lite, Wishbone wrappers around `efpga_config_core.v`) plus `efpga_bridge_tb`. |
 | `run_synth.py` | Four-PDK LibreLane `Yosys.Synthesis` experiment for `eFPGA_top` with `eFPGA_bb.v` and per-PDK SRAM macro wrapper. |
 | `FABulous.tcl` | Equivalent FABulous TCL script (`load_fabric`, `run_fab`, `compile_design`, `run_simulation`). |
 
@@ -82,11 +82,11 @@ What was verified on the 8x8 project in this pass:
   `PASS: fabric matched golden model for 100 cycles` (40.5 s wall including
   compile/PnR/bitgen).
 - `run_m3_sim.sh` compiles the `efpga_cfu_alu -top coproc_wrapper` bitstream
-  and runs both M3 Icarus tests (1m03s wall, see the M3 section below):
-  `efpga_loader_tb` loads the 160-frame counter image through the EXT_CONFIG
-  MMIO loader and matches golden for 100 cycles; `efpga_bridge_tb` loads the
-  CFU image and executes four extension0-interface operations through the
-  8x8 fabric.
+  and runs all four M3 Icarus tests (1m44s wall, see the M3 section below): the legacy eMIPS
+  MMIO, AXI4-Lite, and Wishbone wrappers each load the 160-frame counter image
+  through `efpga_config_core` and match golden for 100 cycles;
+  `efpga_bridge_tb` loads the CFU image and executes four extension0-interface
+  operations through the 8x8 fabric.
 - `user_design/seq4_counter.{json,fasm,bin,vh,vhd,csv,_npnr_log.txt}`,
   `user_design/efpga_cfu_alu.{json,fasm,bin,vh,vhd,csv,_npnr_log.txt}` and
   `Test/build/` are generated and gitignored; run the scripts to recreate.
@@ -140,9 +140,15 @@ The macro adapters are:
 
 New hard-RTL blocks outside the FABulous project:
 
-- `rtl/asic/efpga_config_mmio.v`: TISA-style MMIO loader at `0xFFEE1000`
-  (32-bit word accesses, `SRT/OE/WE/DNE`, active-low reset) converting CPU
-  writes into `eFPGA_Config` `SelfWriteData`/`SelfWriteStrobe` words:
+- `rtl/asic/efpga_config_core.v`: bus-agnostic loader core (32-bit word
+  accesses, active-low synchronous reset) using a simple valid/ready request
+  interface (`req_valid/req_ready/req_we/req_addr[4:0]/req_wdata/req_wstrb` ->
+  `resp_rdata/resp_valid`).  It converts accepted writes into `eFPGA_Config`
+  `SelfWriteData`/`SelfWriteStrobe` words.  Writes require a full word
+  (`req_wstrb == 4'hF`); partial strobes set the sticky error bit without
+  modifying state or emitting a config strobe.  Upper address decode belongs
+  to the wrapper/interconnect.  Register map at offsets from the wrapper/SoC
+  base:
   - `CFG_CTRL` (`+0x00`): bit0 loader enable, bit1 abort/W1P, bit2
     `fabric_resetn` output, bit3 `auto_sync`;
   - `CFG_STATUS` (`+0x04`): busy, sync_sent, frame_done, commit_done, error,
@@ -154,6 +160,18 @@ New hard-RTL blocks outside the FABulous project:
     `0x00100000` desync, `CFG_SYNC` (`+0x14`) emits sync explicitly.
   Word count saturates at 0xFFFF; a 160-frame x 6-row stream emits 1,122
   config words after the 16-byte/4-word FABulous metadata header.
+- Three wrappers around that same core:
+  - `rtl/asic/efpga_config_mmio.v`: legacy eMIPS TISA-style loader at
+    `0xFFEE1000` (`ADDR_IN[31:5]` select, active-low reset, `SRT/OE/WE/DNE`,
+    full-word accesses; `BYTES` ignored).
+  - `rtl/asic/efpga_config_axil.v`: AXI4-Lite slave (`ACLK/ARESETn`, 32-bit
+    address/data, independent AW/W channels accepted in either order,
+    single-outstanding, B/R responses always OKAY, `AWPROT`/`ARPROT` ignored,
+    partial `WSTRB` sets the core error bit).
+  - `rtl/asic/efpga_config_wb.v`: Wishbone B4 classic slave (`CLK/RST_I`
+    active-high reset, `CYC_I/STB_I/WE_I/SEL_I/ADR_I/DAT_I` ->
+    `DAT_O/ACK_O/ERR_O`; registered single-cycle ACK, `ERR_O` tied low,
+    partial `SEL_I` sets the core error bit).
 - `rtl/asic/ext0_efpga_bridge.v`: extension0-interface subset bridge.  It
   claims opcode `6'b011110` (0x1E), `funct[1:0]` selects the fabric op, reads
   two source registers through `RDREG1/2` + `RDREG1/2DATA` after the
@@ -175,12 +193,19 @@ New hard-RTL blocks outside the FABulous project:
   result, `[32]` resp_done).  It compiles in the 8x8 fabric to a 4,504-byte
   bitstream (85.47 MHz nextpnr estimate).
 
-Verification via `rtl/asic/fabulous/run_m3_sim.sh` (1m03s wall):
+Verification via `rtl/asic/fabulous/run_m3_sim.sh` (1m44s wall for all four tests):
 
-- `rtl/asic/tb/efpga_loader_tb.v`: loads the real 8x8 `seq4_counter`
-  bitstream (160 frames / 1,126 `.bin` words) through
-  `CFG_FRAME_ADDR`/`CFG_DATA`/`CFG_COMMIT`, checks status/counters, and matches
-  golden for 100 cycles (`PASS`).
+- `rtl/asic/tb/efpga_loader_tb.v`: legacy eMIPS wrapper loads the real 8x8
+  `seq4_counter` bitstream (160 frames / 1,126 `.bin` words) through
+  `CFG_FRAME_ADDR`/`CFG_DATA`/`CFG_COMMIT`, checks status/counters, and
+  matches golden for 100 cycles (`PASS`).
+- `rtl/asic/tb/efpga_loader_axil_tb.v`: AXI4-Lite wrapper loads the same
+  bitstream using split AW-then-W channel transactions, checks CTRL/STATUS
+  readback, partial-`WSTRB` error handling, 1,122 config words, and 100-cycle
+  golden match (`PASS`).
+- `rtl/asic/tb/efpga_loader_wb_tb.v`: Wishbone B4 wrapper loads the same
+  bitstream, checks partial-`SEL_I` error handling, status/counters, and
+  100-cycle golden match (`PASS`).
 - `rtl/asic/tb/efpga_bridge_tb.v`: loads the CFU bitstream the same way,
   releases the fabric via `LDEXT`/`fab_rst_n`, then runs four extension0
   handshake transactions: add (`0x12345678 + 0x9ABCDEF0 = 0xACF13568`),
@@ -337,10 +362,13 @@ Verified on the 8x8 project in this pass:
 2. `run_synth.py` passes LibreLane `Yosys.Synthesis` on all four PDKs with
    three BlockRAM SRAM instances per design (see table above and research
    report §3.6).
-3. `rtl/asic/efpga_config_mmio.v`, `rtl/asic/ext0_efpga_bridge.v`,
+3. `rtl/asic/efpga_config_core.v` (bus-agnostic loader) plus its eMIPS
+   MMIO (`efpga_config_mmio.v`), AXI4-Lite (`efpga_config_axil.v`) and
+   Wishbone (`efpga_config_wb.v`) wrappers, `rtl/asic/ext0_efpga_bridge.v`,
    `Fabric/eFPGA_top_bridge.v` and `user_design/efpga_cfu_alu.v` are
    implemented and verified together in Icarus via `run_m3_sim.sh`
-   (`efpga_loader_tb` + `efpga_bridge_tb`, 1m03s wall).
+   (`efpga_loader_tb`, `efpga_loader_axil_tb`, `efpga_loader_wb_tb` and
+   `efpga_bridge_tb`).
 4. The sky130A tile hardening (all 7 tile types), previous 4x4 stitch and
    previous 4x4 top PnR/GDS to `Magic.StreamOut` remain valid historical
    results (DRC/LVS/XOR = 0 for stitch; top GDS 38,925,602 B, route DRC 0,
@@ -360,10 +388,12 @@ Still open (next passes):
    fabric macro liberty/timing model, RCX/SPEF + `STAPostPNR`, Magic/KLayout
    DRC, XOR and Netgen LVS; IHP/GF180 full GDS/top flows remain optional.
 2. **eMIPS M3 integration**: replace `extension0` with `ext0_efpga_bridge` in
-   the ASIC eMIPS core top, add `efpga_config_mmio` to `memory_controller`/MMIO
-   decode and DNE chain, support wider CFU ops/memory/exception/`REWB` and
-   `load_return` semantics, then scale toward 14x10 and add runtime partial
-   reconfiguration / bitstream slots.
+   the ASIC eMIPS core top, connect the chosen loader wrapper
+   (`efpga_config_mmio` for TISA MMIO or `efpga_config_wb`/`efpga_config_axil`
+   for a standard interconnect) to `memory_controller`/MMIO decode and DNE
+   chain, support wider CFU ops/memory/exception/`REWB` and `load_return`
+   semantics, then scale toward 14x10 and add runtime partial reconfiguration /
+   bitstream slots.
 3. Decide GF180 BlockRAM strategy (single-port redesign vs. multi-bank) and
    add real macro liberty/LEF/GDS abstracts before full PnR/DRC/LVS.
 

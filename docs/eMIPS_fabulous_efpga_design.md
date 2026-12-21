@@ -1,6 +1,6 @@
 # eMIPS + FABulous eFPGA: interface mapping and M3 integration design
 
-Status: design memo / pass-2 planning + sky130A 4x4 bring-up + 8x8 RTL / M3 prototype results (2026-12-21).
+Status: design memo / pass-2 planning + sky130A 4x4 bring-up + 8x8 RTL / M3 prototype + bus-agnostic EXT_CONFIG wrappers (2026-12-21).
 This captures the interface facts and architecture decisions for turning the
 FABulous bring-up project in `rtl/asic/fabulous/` into a complete eMIPS ASIC
 prototype with a runtime-reconfigurable extension slot.
@@ -27,16 +27,21 @@ prototype with a runtime-reconfigurable extension slot.
   / 25,534.49 um^2), ihp-sg13g2 and ihp-sg13cmos5l (3,706 / 57,065.64 um^2),
   and gf180mcuD (2,736 / 78,522.30 um^2); all four pass LibreLane
   `Yosys.Synthesis` with 1 `eFPGA` + 3 (sky130/IHP) or 12 (GF180) SRAM macros.
-- **M3 prototype implemented and simulated**: `rtl/asic/efpga_config_mmio.v`
-  (EXT_CONFIG at `0xFFEE1000`, registers CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/
-  SYNC, auto sync/frame mode), `rtl/asic/ext0_efpga_bridge.v` (extension0
-  subset bridge for opcode 0x1E, funct[1:0] selecting 4 fabric ALU ops),
-  `Fabric/eFPGA_top_bridge.v` (raw RAM_IO buses re-exposed instead of the 3
-  BlockRAMs), and `user_design/efpga_cfu_alu.v` + `coproc_wrapper` mapped to
-  RAM_IO InPass/OutPass BELs.  `run_m3_sim.sh` passes both
-  `efpga_loader_tb` (160 frames loaded through the MMIO loader, 100-cycle
-  seq4 golden match) and `efpga_bridge_tb` (loader + extension0 handshake +
-  8x8 CFU add/xor/and/or with register write port 1) in 1m03s.
+- **M3 prototype implemented and simulated**: bus-agnostic
+  `rtl/asic/efpga_config_core.v` (EXT_CONFIG register block with auto
+  sync/frame mode) with three wrappers — legacy eMIPS
+  `rtl/asic/efpga_config_mmio.v` (`0xFFEE1000`), AXI4-Lite
+  `rtl/asic/efpga_config_axil.v`, and Wishbone B4
+  `rtl/asic/efpga_config_wb.v`; plus `rtl/asic/ext0_efpga_bridge.v`
+  (extension0 subset bridge for opcode 0x1E, funct[1:0] selecting 4 fabric
+  ALU ops), `Fabric/eFPGA_top_bridge.v` (raw RAM_IO buses re-exposed instead
+  of the 3 BlockRAMs), and `user_design/efpga_cfu_alu.v` + `coproc_wrapper`
+  mapped to RAM_IO InPass/OutPass BELs.  `run_m3_sim.sh` passes
+  `efpga_loader_tb` (legacy MMIO), `efpga_loader_axil_tb` (AXI4-Lite) and
+  `efpga_loader_wb_tb` (Wishbone) — each loading 160 frames and matching the
+  100-cycle seq4 golden — plus `efpga_bridge_tb` (loader + extension0
+  handshake + 8x8 CFU add/xor/and/or with register write port 1), all in
+  1m44s wall.
 - sky130A tile hardening (all 7 used tile types) and the **previous 4x4**
   `gen_macro stitch` (987.16 x 984.64 um) and top `eFPGA_top` PnR/GDS
   (die 1660 x 1050 um, 8,679 stdcells, route DRC 0, setup/hold violations 0,
@@ -117,18 +122,22 @@ EXT_CONFIG MMIO peripheral (hard RTL, e.g. 0xFFEE1000 region)
   - optional CFG_FRAME_DATA/ROW/COMMIT for a direct-frame wrapper
 ```
 
-**Implementation status (prototype):** the `EXT_CONFIG` register block and
-the `ext0_efpga_bridge` subset are implemented in `rtl/asic/` and verified
-against the 8x8 fabric RTL (`run_m3_sim.sh`):
-`efpga_config_mmio` loads 160-frame bitstreams through auto sync/frame
-registers (word counter reads 1122); `ext0_efpga_bridge` claims opcode
-`6'b011110` (0x1E), `funct[1:0]` selects add/xor/and/or in the fabric CFU,
-uses `RDREG1/2DATA`, `ACK/GR`, `REGWRITE1/RDREG1/WRDATA1`, `REGRDY/FULL/EMPTY`,
-`EXTNOP_MA` and `DNE_OUT`, and drops ACK on the PCLK phase.  The testbench
-emulates the TISA register-file/handshake side; integrating the bridge into
-the eMIPS core/memory_controller and adding memory/PC/exception/REWB semantics
-is the next step.  The loader's `BYTES` byte-lane masking is ignored (32-bit
-word accesses only).
+**Implementation status (prototype):** the bus-agnostic `EXT_CONFIG` core,
+its three wrappers and the `ext0_efpga_bridge` subset are implemented in
+`rtl/asic/` and verified against the 8x8 fabric RTL (`run_m3_sim.sh`):
+`efpga_config_core` emits `SelfWriteData`/`SelfWriteStrobe` words from a
+valid/ready request interface; `efpga_config_mmio`, `efpga_config_axil` and
+`efpga_config_wb` each load 160-frame bitstreams through auto sync/frame
+registers (word counter reads 1122) and match golden for 100 cycles;
+`ext0_efpga_bridge` claims opcode `6'b011110` (0x1E), `funct[1:0]` selects
+add/xor/and/or in the fabric CFU, uses `RDREG1/2DATA`, `ACK/GR`,
+`REGWRITE1/RDREG1/WRDATA1`, `REGRDY/FULL/EMPTY`, `EXTNOP_MA` and `DNE_OUT`,
+and drops ACK on the PCLK phase.  The testbenches emulate the TISA
+register-file/handshake side; integrating a chosen loader wrapper and the
+bridge into the eMIPS core/memory_controller and adding memory/PC/exception/
+REWB semantics is the next step.  All loaders accept full 32-bit word
+writes only: partial `WSTRB`/`SEL_I` values set the sticky error bit, and the
+legacy MMIO wrapper ignores `BYTES`.
 
 Why this shape:
 
@@ -172,9 +181,10 @@ Why this shape:
 
 Next milestone: regenerate the 8x8 sky130A stitched fabric + top GDS/top
 flow (and signoff gaps: SRAM power hook/LVS, fabric timing model, RCX/SPEF
-STA, DRC/XOR/LVS), integrate `ext0_efpga_bridge`/`efpga_config_mmio` into the
-eMIPS ASIC core top and `memory_controller`, add memory/PC/exception/REWB
-coverage and runtime partial reconfiguration, then evaluate 14x10 scaling.
+STA, DRC/XOR/LVS), integrate `ext0_efpga_bridge` and the chosen loader wrapper
+(eMIPS MMIO, AXI4-Lite, or Wishbone) into the eMIPS ASIC core top and
+`memory_controller`, add memory/PC/exception/REWB coverage and runtime partial
+reconfiguration, then evaluate 14x10 scaling.
 The 8x8 RTL + M3 simulation is in place; the 4x4 `Magic.StreamOut` GDS is not
 a tapeout result.
 
