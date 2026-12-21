@@ -42,8 +42,20 @@ module efpga_config_mmio #(
     wire        core_resp_valid;
     wire [31:0] core_resp_rdata;
 
+    // The memory_controller endian-flips the CPU data bus into peripheral
+    // coordinates before distribution (edfin/data_align) and flips the read
+    // data again on the way back (edfout).  Every legacy peripheral therefore
+    // byte-reverses DATA_IN on the way in and DATA_OUT on the way out (see
+    // usart_controller/gpio_controller/timer_controller endianflip32 usage).
+    // Without these flips a CPU write of 32'h0000000D arrives as 32'h0D000000
+    // and a readback is scrambled accordingly.
+    wire [31:0] data_in_flip = {DATA_IN[7:0], DATA_IN[15:8],
+                                DATA_IN[23:16], DATA_IN[31:24]};
+    wire [31:0] data_out_flip = {data_out_r[7:0], data_out_r[15:8],
+                                 data_out_r[23:16], data_out_r[31:24]};
+
     assign core_req_valid = (state == W_REQ);
-    assign DATA_OUT       = (sel_wire && OE) ? data_out_r : 32'b0;
+    assign DATA_OUT       = (sel_wire && OE) ? data_out_flip : 32'b0;
     assign DNE            = dne_r;
     wire _unused_bytes    = &{1'b0, BYTES};
 
@@ -81,7 +93,7 @@ module efpga_config_mmio #(
                         dne_r      <= 1'b0;
                         we_lat     <= WE;
                         addr_lat   <= ADDR_IN[4:0];
-                        data_lat   <= DATA_IN;
+                        data_lat   <= data_in_flip;
                         data_out_r <= 32'b0;
                         state      <= W_REQ;
                     end

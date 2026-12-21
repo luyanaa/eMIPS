@@ -49,6 +49,7 @@ MIXED_TESTS = {
     "debug_extension_test": "debug_extension_test_s",
     "loadreturn": "loadreturn_s",
     "llsc_test": "llsc_test_s",
+    "tefpga_cfu": "tefpga_cfu_s",
     "pload_sim": "extensionfunctions_s",
     "pload_sw": "extensionfunctions_s",
 }

@@ -40,6 +40,7 @@ larger-fabric trade-offs and eMIPS interface constraints are in
 | `run_rtl_sim.sh` | Full RTL flow: compile `seq4_counter.v` (Yosys `synth_fabulous` + nextpnr-generic + `bit_gen`) and run the bitstream-upload simulation with Icarus Verilog. `--regen-fabric` runs `run_fab` first. |
 | `run_m3_sim.sh` | Compile both user designs (`seq4_counter`, `efpga_cfu_alu -top coproc_wrapper`) and run the EXT_CONFIG loader tests (legacy eMIPS, AXI4-Lite, Wishbone wrappers around `efpga_config_core.v`) plus `efpga_bridge_tb`. |
 | `run_gl_sim.sh` | Run 8x8 sky130A gate-level simulation of `seq4_counter`: generates `force_block.vh` with `Test/gen_gl_xinit.py`, compiles `wrappers/sram_macro_behav.v` + behavioural config wrapper + hardened fabric/tile netlists + sky130 cell models, and checks 100 cycles against golden. |
+| `sim/run_asic_efpga_sim.sh` (repo root) | End-to-end eMIPS+eFPGA regression: builds the patched ASIC eMIPS core (`rtl/asic/tisa/`, `rtl/asic/top/MIPSPL_ASIC.v`) with the extension0 CFU bridge in Verilator and runs a tb program. `tefpga_cfu` uploads the CFU bitstream through the EXT_CONFIG MMIO loader and checks add/xor/and/or writebacks - `TEST PASSED SUCCESSFULLY` (2026-12-22). Behavioural fabric model by default, `FAB_RTL=1` for real fabric RTL, `ASIC_EXT=mmldiv64` for the mmldiv64 isolation shim. |
 | `run_synth.py` | Four-PDK LibreLane `Yosys.Synthesis` experiment for `eFPGA_top` with `eFPGA_bb.v` and per-PDK SRAM macro wrapper. |
 | `FABulous.tcl` | Equivalent FABulous TCL script (`load_fabric`, `run_fab`, `compile_design`, `run_simulation`). |
 
