@@ -16,10 +16,15 @@ and `docs/eMIPS_fabulous_efpga_design.md`.
 fabric RTL, tile RTL, configuration logic, bitstream spec, `seq4_counter`
 and `efpga_cfu_alu` user designs, RTL testbenches, and the sky130A GDS
 driver are checked in.  `run_rtl_sim.sh` compiles/upload-checks
-`seq4_counter` (PASS) and `run_synth.py` keeps the four-PDK LibreLane top
+`seq4_counter` (PASS), `run_synth.py` keeps the four-PDK LibreLane top
 synthesis experiment using the 8x8 `eFPGA_bb.v` blackbox and per-PDK SRAM
 wrappers (sky130A, ihp-sg13g2, ihp-sg13cmos5l, gf180mcuD; all PASS with 3
-BRAM wrappers).  See `rtl/asic/fabulous/README.md`.
+BRAM wrappers), and `run_gl_sim.sh` passes 8x8 sky130A gate-level simulation
+(4m03s, 100-cycle golden match).  The sky130A 8x8 stitch (62 tile macros,
+die 1971.56 x 1966.56 um, DRC/XOR/LVS 0) and 8x8 `eFPGA_top` PnR/GDS with
+three SRAM macros (die 2640 x 2030 um, route DRC 0, antenna 0, GDS 44,585,482
+B) are complete; top-level PSM/RCX/DRC/LVS signoff gaps remain.  See
+`rtl/asic/fabulous/README.md`.
 
 M3 prototype modules added in this pass:
 
@@ -42,14 +47,15 @@ M3 prototype modules added in this pass:
 - `fabulous/Fabric/eFPGA_top_bridge.v` and `user_design/efpga_cfu_alu.v`:
   custom wrapper exposing 96-bit RAM2FAB_D_I / 96-bit FAB2RAM_D_O / 48-bit
   FAB2RAM_A_O / 24-bit FAB2RAM_C_O and the fabric ALU user design.
+- `fabulous/run_gl_sim.sh`: reproducible 8x8 sky130A gate-level simulation
+  of `seq4_counter` using hardened fabric/tile netlists, generated
+  `force_block.vh` X-init and sky130 cell simulation models.
 
-Next steps: regenerate the 8x8 sky130A stitch/top GDS (`run_gds.sh stitch`
-then `run_asic_top.py`, which now auto-instantiates 3 SRAM macros and checks
-the stitched LEF pin set), close top-level signoff (SRAM power hook/LVS,
-fabric timing model, RCX/SPEF/STA, DRC/XOR/LVS), and integrate the loader +
-bridge (or an AXI4-Lite/Wishbone wrapper) into the eMIPS core/memory_controller
-with wider CFU/memory/`load_return` semantics and runtime partial
-reconfiguration.
+Next steps: close top-level sky130A signoff (verified SRAM power hook/LVS,
+fabric timing model, RCX/SPEF/`STAPostPNR`, top-level DRC/XOR/LVS), and
+integrate the loader + bridge (or an AXI4-Lite/Wishbone wrapper) into the
+eMIPS core/memory_controller with wider CFU/memory/`load_return` semantics
+and runtime partial reconfiguration.
 
 ## Planned direction
 

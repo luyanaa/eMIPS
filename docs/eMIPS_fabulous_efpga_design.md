@@ -1,6 +1,6 @@
 # eMIPS + FABulous eFPGA: interface mapping and M3 integration design
 
-Status: design memo / pass-2 planning + sky130A 4x4 bring-up + 8x8 RTL / M3 prototype + bus-agnostic EXT_CONFIG wrappers (2026-12-21).
+Status: design memo / pass-2 planning + sky130A 4x4 bring-up + 8x8 RTL / M3 prototype + bus-agnostic EXT_CONFIG wrappers + 8x8 sky130A GDS/top/GL results (2026-12-21).
 This captures the interface facts and architecture decisions for turning the
 FABulous bring-up project in `rtl/asic/fabulous/` into a complete eMIPS ASIC
 prototype with a runtime-reconfigurable extension slot.
@@ -18,10 +18,10 @@ prototype with a runtime-reconfigurable extension slot.
   (90 cells), `nextpnr-generic --uarch fabulous` (54.05 -> 75.19 MHz) and
   `bit_gen`, then uploads the bitstream via `SelfWriteStrobe/SelfWriteData`
   in Icarus Verilog and checks 100 cycles against golden (PASS).  Gate-level
-  simulation of the previous 4x4 hardened tile/fabric netlists also passes
-  (PASS for 100 cycles; 50.6 s) after including the generated `force_block.vh`
-  X-init in `Test/seq4_counter_tb.v` under `GL_SIM`; rerunning GL sim on 8x8
-  hardened views waits for the 8x8 stitch.
+  simulation now passes on the 8x8 hardened views via `run_gl_sim.sh`
+  (4m03s; 12,232 net deposits + 564 flop Q deposits; 100 cycles PASS); the
+  earlier 4x4 hardened-view GL sim also passed after adding the generated
+  `force_block.vh` X-init include.
 - `run_synth.py` synthesizes `eFPGA_top` (with the 8x8 `eFPGA_bb.v`
   abstraction) and three SRAM macro wrappers per PDK on sky130A (2,101 cells
   / 25,534.49 um^2), ihp-sg13g2 and ihp-sg13cmos5l (3,706 / 57,065.64 um^2),
@@ -42,13 +42,15 @@ prototype with a runtime-reconfigurable extension slot.
   100-cycle seq4 golden — plus `efpga_bridge_tb` (loader + extension0
   handshake + 8x8 CFU add/xor/and/or with register write port 1), all in
   1m44s wall.
-- sky130A tile hardening (all 7 used tile types) and the **previous 4x4**
-  `gen_macro stitch` (987.16 x 984.64 um) and top `eFPGA_top` PnR/GDS
-  (die 1660 x 1050 um, 8,679 stdcells, route DRC 0, setup/hold violations 0,
-  PSM 470,835 waived) completed.  With the 8x8 fabric the 8x8 stitch/top GDS
-  must be regenerated (`run_gds.sh stitch`); `run_asic_top.py` now detects the
-  3 SRAM instances, stacks them to the right of `eFPGA`, and rejects stale
-  macro LEFs early.
+- sky130A tile hardening (all 7 used tile types), **8x8 stitch** (6m22s,
+  die 1971.56 x 1966.56 um, 62 tile macros, route/KLayout DRC 0, XOR 0, LVS
+  error 0, GDS 17,210,260 B) and **8x8 top `eFPGA_top` PnR/GDS with three
+  SRAMs** (21m52.9s, die 2640 x 2030 um, 78,945 instances, route DRC 0,
+  antenna 0, GDS 44,585,482 B, setup ws +17.8486 ns / hold ws +0.0773741 ns,
+  PSM 1,426,445 violations waived) completed.  The previous 4x4 stitch
+  (987.16 x 984.64 um) and top run (die 1660 x 1050 um, 8,679 stdcells,
+  PSM 470,835 waived) remain historical results.  Top-level DRC/XOR/LVS,
+  SRAM power hook/LVS, RCX/SPEF, `STAPostPNR` and fabric liberty remain open.
 
 ## 2. Why the stock fabric boundary cannot carry extension0 directly
 
@@ -171,22 +173,22 @@ Why this shape:
   IO bits, 6 RAM_IO = 3 `BlockRAM_1KB`; custom `eFPGA_top_bridge.v` re-exposes
   all RAM_IO pass-through buses (96 inputs, 168 outputs) and the CFU-ALU demo
   uses 68 input bits / 33 output bits.  Config shape 160 frames x 6 rows;
-  4,504-byte bitstream.  The 8x8 sky130A stitched GDS/top PnR is the next
-  physical step.
+  4,504-byte bitstream.  The 8x8 sky130A stitch and top PnR/GDS are now
+  complete (signoff gaps remain).
 - **14x10 interior (16x10 full grid, stock template class):** 84 LUT4AB = 672
   LUT4, 14 W_IO rows = 28 IO bits, 7 BRAM, 14 RegFile, 7 DSP; still needs the
   custom top/IO wrapper for wide eMIPS data, and tile/fabric GDS time grows.
   The 558-bit extension0 still cannot be exposed pin-for-pin without custom
   tiles.
 
-Next milestone: regenerate the 8x8 sky130A stitched fabric + top GDS/top
-flow (and signoff gaps: SRAM power hook/LVS, fabric timing model, RCX/SPEF
-STA, DRC/XOR/LVS), integrate `ext0_efpga_bridge` and the chosen loader wrapper
-(eMIPS MMIO, AXI4-Lite, or Wishbone) into the eMIPS ASIC core top and
-`memory_controller`, add memory/PC/exception/REWB coverage and runtime partial
-reconfiguration, then evaluate 14x10 scaling.
-The 8x8 RTL + M3 simulation is in place; the 4x4 `Magic.StreamOut` GDS is not
-a tapeout result.
+Next milestone: close the sky130A top-level signoff gaps (SRAM power hook/LVS,
+fabric timing model, RCX/SPEF + `STAPostPNR`, top-level DRC/XOR/LVS), integrate
+`ext0_efpga_bridge` and the chosen loader wrapper (eMIPS MMIO, AXI4-Lite, or
+Wishbone) into the eMIPS ASIC core top and `memory_controller`, add
+memory/PC/exception/REWB coverage and runtime partial reconfiguration, then
+evaluate 14x10 scaling.  The 8x8 RTL + M3 + GL simulation + stitch/top
+`Magic.StreamOut` GDS are in place; top-level DRC/LVS/RCX signoff and
+tape-ready power connectivity remain open.
 
 ## 5. Known risks / deferred work
 
@@ -205,20 +207,23 @@ a tapeout result.
   model; the top-level `eFPGA` macro is black-boxed during PnR/STA, and SRAM
   macro timing is only included through its CIEL liberty view.
 - Top-level sky130A `run_asic_top.py` currently reaches `Magic.StreamOut` only.
-  OpenROAD PSM reports 470,835 unconnected power-grid shapes in the SRAM
-  macro's dense 0.38-um met3/met4 ports; the flow uses
+  OpenROAD PSM reports 1,426,445 power-grid violations (VPWR 740,718 / VGND
+  685,727) on the 8x8 top (470,835 on the 4x4 baseline) plus six `PSM-0039`
+  unconnected vdd/gnd instance pins on the three SRAM macros; the flow uses
   `ERROR_ON_PDN_VIOLATIONS=False` as an explicit bring-up waiver.  A verified
   macro power hook / LEF port cleanup and LVS are required before tapeout;
   adding wide met4 stripes over the SRAM macro shorts alternating vdd/gnd
-  stripes and must not be used.
-- KLayout/Magic DRC, XOR, Netgen LVS, `--to full`, and IHP/GF180 full
-  tile/stitch/top GDS flows have not been validated locally.
-- The 8x8 checked-in project currently has only the previous 4x4 stitched
-  macro views on disk; 8x8 stitch/top PnR/GDS and gate-level sim on the 8x8
-  hardened views are pending.  The M3 bridge implements only the single-write
-  CFU subset (add/xor/and/or, no memory/PC/exception/REWB yet) and its
-  extension0 handshake was verified against a TISA-style testbench model, not
-  the full TISA core.
+  stripes and must not be used.  Detailed routing also reports `DRT-0418`/
+  `DRT-0419` warnings for SRAM data pins without routing-grid tracks.
+- Top-level KLayout/Magic DRC, XOR, Netgen LVS, `--to full`, and IHP/GF180
+  full tile/stitch/top GDS flows have not been validated locally (the 8x8
+  stitch itself did pass KLayout DRC, XOR and Netgen LVS).
+- The 8x8 `Fabric/macro/final_views` (gitignored, regenerated by
+  `run_gds.sh stitch`) now contains the 8x8 stitched macro views; the checked-in
+  source tree does not commit generated views.  The M3 bridge implements only
+  the single-write CFU subset (add/xor/and/or, no memory/PC/exception/REWB yet)
+  and its extension0 handshake was verified against a TISA-style testbench
+  model, not the full TISA core.
 - Licensing: eMIPS-derived RTL remains Microsoft Shared Source 1.0;
   generated FABulous project sources are from the Apache-2.0 FABulous 2.3.1
   template (see `rtl/asic/fabulous/README.md`).

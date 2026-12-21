@@ -13,7 +13,7 @@
 > ② FABulous 四 PDK 初步实验已落地在 `rtl/asic/fabulous/`：tiny 4×4 起步、现已扩为 **8×8** FABulous `eFPGA_top`（含 `eFPGA_inst` fabric 实例和 3 个 `BlockRAM_1KB`/SRAM macro wrapper）在 `sky130A`、`ihp-sg13g2`、`ihp-sg13cmos5l`、`gf180mcuD` 上跑通 LibreLane `Yosys.Synthesis`；详见 `rtl/asic/fabulous/README.md`。运行时 PR 仍留待后续。
 > ③ `rtl/asic/fabulous/` 已从“只含顶层黑盒子集”扩展为完整 FABulous 2.3.1 工程（真实 `Fabric/eFPGA.v` + Tile RTL + 配置逻辑 + bitstream spec + `seq4_counter` 用户设计/测试平台）；现已扩为 **8×8**（36 LUT4AB=288 LUT4+288 FF、6 W_IO=12 IO、6 RAM_IO=3 BRAM、160×6 frame、4,504 B bitstream）。`run_rtl_sim.sh` 已完成用户设计综合（90 cells、nextpnr 54.05→75.19 MHz）→bitstream 生成→`SelfWrite` 配置上传 RTL 仿真并 **PASS**（100 周期 golden 对比），`BlockRAM_1KB` 全字/字节掩码读写仿真 PASS；顶层四 PDK 实验使用 8×8 `eFPGA_bb.v` 作为 fabric 宏抽象。
 > ④ sky130A 物理硬化与顶层流程已跑通到 GDS：FABulous `gen_macro all_tile --optimise no_opt --parallel` 对 7 种已用 tile 全部成功（16m38s wall；每个 tile die 246.1×245.48 µm；KLayout DRC/route DRC/XOR/LVS 均为 0）；`gen_macro stitch` 拼装 4×4 `eFPGA`（987.16×984.64 µm，DRC/LVS/XOR=0）；`run_asic_top.py` 已完成 `eFPGA_top` 顶层（die 1660×1050 µm；8,679 标准单元 + 2 macro；route DRC 0、antenna 0、setup/hold violation 0）并输出 38,925,602 B 的 `eFPGA_top.gds`（exit 0，8m54.9s）；硬化网表 gate-level 仿真 PASS。限制：本机 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，本地关闭 RCX/SPEF/IRDrop 且跳过 `STAPostPNR`；`eFPGA` 无 liberty；PSM 对 SRAM macro 密集小电源端口报 470,835 个未连接 shape，当前用 `ERROR_ON_PDN_VIOLATIONS=False` waiver，tapeout 前仍需验证的 power hook/LEF 清理与 DRC/LVS；eMIPS extension adapter/loader 集成仍待后续（下一轮 M3 原型见 ⑤）。详见 §3.6。
-> ⑤ 8×8 fabric 扩展 + M3 原型 + 总线无关 loader 已落地：`rtl/asic/efpga_config_core.v` 为总线无关的 `EXT_CONFIG` 核心，配三个 wrapper：legacy eMIPS `efpga_config_mmio.v`（@ `0xFFEE1000`，SRT/OE/WE/DNE）、`efpga_config_axil.v`（AXI4-Lite slave）和 `efpga_config_wb.v`（Wishbone B4 classic），均支持 CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/SYNC + auto sync/frame 模式与 partial-strobe error；另有 `rtl/asic/ext0_efpga_bridge.v`（extension0 子集：opcode 0x1E、funct[1:0] 选择 CFU ALU 操作、ACK/GR 握手 + 寄存器写口 1）、`Fabric/eFPGA_top_bridge.v`（重暴露 RAM_IO 96-bit 输入 / 96-bit D / 48-bit A / 24-bit C 总线并移除 3 个 BlockRAM）与 `user_design/efpga_cfu_alu.v`（add/xor/and/or）。`rtl/asic/fabulous/run_m3_sim.sh` 中 `efpga_loader_tb`（legacy MMIO）、`efpga_loader_axil_tb`（AXI4-Lite）和 `efpga_loader_wb_tb`（Wishbone）分别经各自 wrapper 加载 160 frame seq4 bitstream 并匹配 golden 100 周期，`efpga_bridge_tb` 验证 loader + extension0 桥 + 8×8 CFU（`0x12345678+0x9ABCDEF0=0xACF13568` 及 xor/and/or 共 4 组操作）PASS。8×8 sky130A stitch/top GDS、完整 eMIPS core 集成、运行时 PR 与 14×10 扩展仍待下一轮。
+> ⑤ 8×8 fabric 扩展 + M3 原型 + 总线无关 loader 已落地：`rtl/asic/efpga_config_core.v` 为总线无关的 `EXT_CONFIG` 核心，配三个 wrapper：legacy eMIPS `efpga_config_mmio.v`（@ `0xFFEE1000`，SRT/OE/WE/DNE）、`efpga_config_axil.v`（AXI4-Lite slave）和 `efpga_config_wb.v`（Wishbone B4 classic），均支持 CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/SYNC + auto sync/frame 模式与 partial-strobe error；另有 `rtl/asic/ext0_efpga_bridge.v`（extension0 子集：opcode 0x1E、funct[1:0] 选择 CFU ALU 操作、ACK/GR 握手 + 寄存器写口 1）、`Fabric/eFPGA_top_bridge.v`（重暴露 RAM_IO 96-bit 输入 / 96-bit D / 48-bit A / 24-bit C 总线并移除 3 个 BlockRAM）与 `user_design/efpga_cfu_alu.v`（add/xor/and/or）。`rtl/asic/fabulous/run_m3_sim.sh` 中 `efpga_loader_tb`（legacy MMIO）、`efpga_loader_axil_tb`（AXI4-Lite）和 `efpga_loader_wb_tb`（Wishbone）分别经各自 wrapper 加载 160 frame seq4 bitstream 并匹配 golden 100 周期，`efpga_bridge_tb` 验证 loader + extension0 桥 + 8×8 CFU（`0x12345678+0x9ABCDEF0=0xACF13568` 及 xor/and/or 共 4 组操作）PASS。8×8 sky130A stitch（6m22s、62 tile、die 1971.56×1966.56 µm、route/KLayout DRC/XOR/LVS=0、GDS 17,210,260 B）与 3-SRAM 顶层 eFPGA_top PnR/GDS（21m52.9s、die 2640×2030 µm、78,945 instances、route DRC 0、antenna 0、GDS 44,585,482 B、setup/hold violation 0；PSM 1,426,445 waiver、RCX/DRC/LVS top-level 仍待 signoff）已完成；`run_gl_sim.sh` 的 8×8 sky130A 门级仿真 PASS（4m03s、100 周期 golden 匹配）。完整 eMIPS core 集成、运行时 PR 与 14×10 扩展仍待下一轮。
 
 ## 0. 结论摘要
 
@@ -279,7 +279,7 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 
 四 PDK 均编译到宏单元存在于网表并通过综合；宏/`eFPGA` 黑盒面积未计入（未加载宏 liberty）。这组四个 PDK 是 FABulous 模板 `gds_config.yaml` 支持的 GDS PDK；本地 CIEL 的 `freepdk45` 不在其支持列表且只有 `fakeram45` 宏，未纳入本轮实验。可运行 `rtl/asic/fabulous/run_synth.py --work-dir build/fabulous_pdk_8x8` 重现（8×8 结果在 `build/fabulous_pdk_8x8/`）；RTL 编译/bitstream/仿真用 `rtl/asic/fabulous/run_rtl_sim.sh`（需要 FABulous 2.3.1 CLI、`task`、`bit_gen`、Yosys/nextpnr-generic/iverilog）。
 
-#### sky130A tile/fabric GDS 硬化进展（4×4 历史结果；8×8 待重拼装）
+#### sky130A tile/fabric GDS 硬化进展（tile 完成；8×8 stitch + 顶层 PnR/GDS 已完成；signoff 待补）
 
 `rtl/asic/fabulous/gds_override_sky130.yaml` + `run_gds.sh` 驱动 FABulous 2.3.1 的 LibreLane 插件物理流程。sky130A 的 `gen_macro all_tile --optimise no_opt --parallel` 已对原来的 4×4 fabric 使用的全部 7 种 tile 完成硬化（这 7 种 tile 也是 8×8 所需的全部类型）（`LUT4AB`、`W_IO`、`RAM_IO`、`N_term_single`、`S_term_single`、`N_term_RAM_IO`、`S_term_RAM_IO`；16m38s wall，793 min CPU）：
 
@@ -288,13 +288,28 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 - 每个 tile 的 `route__drc_errors = 0`、`klayout__drc_error__count = 0`、`design__xor_difference__count = 0`、`design__lvs_error__count = 0`、`flow__errors__count = 0`；
 - Magic DRC 在 KLayout DRC 通过后被 `ConditionalMagicDRC` 跳过；RCX/SPEF 与 IRDrop 被本地 override 关闭（OpenROAD 26Q3 不支持 `set_extraction_rules_file`），且无 post-PnR STA 指标（tile 流程 warning）。
 
-`gen_macro stitch` 已于 3m30s 内完成 4×4 fabric 拼装：die **987.16×984.64 µm**，14 个 tile macro 实例（macro 面积 **845,777 µm²**），`eFPGA.gds` **16,985,332 B**、`eFPGA.lef` 122,941 B；`route__drc_errors=0`、`klayout__drc_error__count=0`、`design__xor_difference__count=0`、`design__lvs_error__count=0`、`flow__errors__count=0`。stitch 不启用 SPEF/STA；Magic DRC 指标同样缺失（由 KLayout DRC 通过后跳过）。当前仓库 `Fabric/macro/final_views` 仍是这次 4×4 结果；8×8 工程需要重跑 `run_gds.sh stitch`/`all`（无需重硬化 7 种 tile，但需把 tile views 复用/复制到 8×8 工程并重新拼装 62 个 tile 实例），之后才能对 8×8 `eFPGA_top` 重新运行 `run_asic_top.py`（驱动已改为自动发现 3 个 BlockRAM→3 个 SRAM macro 并检查 LEF pin 集合与 8×8 top wrapper 一致）。
+`gen_macro stitch` 的 4×4 历史运行（3m30s）曾得到 die **987.16×984.64 µm**、14 个 tile macro、`eFPGA.gds` 16,985,332 B、`eFPGA.lef` 122,941 B（route/KLayout DRC=0、XOR=0、LVS error=0、flow errors=0）。**本轮 8×8 stitch**（复用同一批 7 种 tile `final_views`，无需重硬化 tile；运行目录 `Fabric/macro/runs/RUN_2026-12-21_08-34-58`）耗时 **6m22.2s**：die **1971.56×1966.56 µm**（die 面积 3,877,190 µm²、core 面积 3,812,820 µm²），62 个 tile macro 实例（macro 面积 **3,745,580 µm²**、利用率 0.9824），13,023 nets、23,629 µm route wirelength、8 vias；`route__drc_errors=0`、`klayout__drc_error__count=0`、`design__xor_difference__count=0`、全部 LVS error/unmatched/difference 计数 0、antenna violation 0、`flow__errors__count=0`；`eFPGA.gds` **17,210,260 B**、`eFPGA.lef` **336,024 B**、`eFPGA.nl.v` 1,126,332 B；`final_views` 约 63 MB（gitignored）。stitch 不启用 SPEF/STA；Magic DRC 指标在 KLayout DRC 通过后被条件跳过。`eFPGA.lef` 共 791 pins，`Fabric/eFPGA_top.v` 的 372 个 eFPGA pins 全部存在（0 缺失）；`run_asic_top.py` 也据此在旧 4×4 LEF 上提前报错。
 
 `prepare_pdk_root.py` 可在不联网/不复制 PDK 的前提下为本地 CIEL PDK 建立 `ciel/<family>/versions/<recommended-hash>` 离线 alias。
 
-#### sky130A 顶层 `eFPGA_top` PnR/GDS（`run_asic_top.py`；下为 4×4 历史运行结果）
+#### sky130A 顶层 `eFPGA_top` PnR/GDS（`run_asic_top.py`；8×8 当前结果 + 4×4 历史基线）
 
-`run_asic_top.py` 以 sky130A LibreLane Classic 集成配置逻辑 + 硬化 `eFPGA` macro + `sky130_sram_macros` 的 `sram_1rw1r_32_256_8_sky130` macro，已跑通到 `Magic.StreamOut`（最终运行 `build/fabulous_asic_top/runs/RUN_2026-12-21_06-00-45/`，exit 0 / PASS，8m54.9s）：
+**8×8 当前结果**（`build/fabulous_asic_top_8x8/runs/RUN_2026-12-21_08-47-26/`，exit 0 / PASS，**21m52.9s**，到 `Magic.StreamOut`）：
+
+- 版图 **2640×2030 µm**（die 面积 5,359,200 µm²；core bbox 10.12,10.88..2629.82,2018.24 µm，core 面积 5,258,680 µm²）；`eFPGA` @[150,30]（1971.56×1966.56 µm），3 个 sky130 SRAM 都位于 x=2221.56 µm、y=30.0/496.235/962.47 µm（各 376.48×446.24 µm，纵向间隔 20 µm）；
+- 78,945 实例：4 macros（eFPGA+3 SRAM）+ 13,237 标准单元（47,282.8 µm²；含 10,330 tap、616 sequential、1,437 combinational、637 timing-repair buffer、77 antenna cell）+ 65,704 fill；实例总面积 5,123,440 µm²，utilization 0.8421；
+- `route__drc_errors=0`（111→19→3→0 repair iterations），antenna violating nets/pins 0，31 个 antenna diode，route wirelength 468,994 µm，23,298 vias；
+- mid-PnR STA（`nom_tt_025C_1v80`，40 ns 约束，propagated clock）：setup ws **+17.8486 ns**、hold ws **+0.0773741 ns**，setup/hold TNS=0、violations=0；clock skew worst setup +0.604812 ns / hold -0.983037 ns；62 max-slew、28 max-cap、1 max-fanout violations；
+- 功耗估计 7.67547 mW（internal 6.93234 mW、switching 0.714568 mW、leakage 28.5656 µW）；`final/gds/eFPGA_top.gds` **44,585,482 B**，`final/` 约 186 MB。
+
+限制（8×8 bring-up 记录，未签核）：
+
+- 本地 Nix OpenROAD 26Q3 缺 `set_extraction_rules_file`，所以关闭 RCX/SPEF/IRDrop，并设 `RUN_MCSTA=False` 跳过需要 SPEF 的 `STAPostPNR`；上述时序来自 `OpenROAD.STAMidPNR` 后布线 STA；`eFPGA` 无 liberty，仍按黑盒处理。
+- OpenROAD PSM 报告 **1,426,445** 个 power-grid violation（VPWR 740,718 / VGND 685,727，约 4×4 470,835 的三倍），并额外报 6 个 `PSM-0039`（3 个 SRAM 的 `vdd`/`gnd` instance pin 未连接）；`PDN-0110`（1001 条上限）、`DRT-0418`/`DRT-0419`（SRAM pin 无 routing-grid track）警告仍在。驱动通过 `PDN_CONNECT_MACROS_TO_GRID=True`、`PDN_MACRO_CONNECTIONS` 与 `ERROR_ON_PDN_VIOLATIONS=False` 作为 bring-up waiver 完成 `Magic.StreamOut`；tapeout 前必须完成经过验证的 SRAM power hook/LEF cleanup 与 LVS（不能用 1.6 µm met4 条带直接跨过 SRAM，会短路交替 vdd/gnd）。
+- 顶层流程仍只到 `Magic.StreamOut`：顶层 KLayout/Magic DRC、XOR、Netgen LVS 与 `--to full` 未运行（8×8 stitch 自身已 DRC/XOR/LVS=0）；CIEL SRAM LEF 的 `m1..m4`→`met1..met4` 仍由驱动在工作目录副本中映射，未改 PDK；IHP/GF180 顶层 GDS 未运行。
+
+**4×4 历史基线**（`build/fabulous_asic_top/runs/RUN_2026-12-21_06-00-45/`，exit 0 / PASS，8m54.9s）：
+
 
 - 版图 **1660×1050 µm**（die 1,743,000 µm²；core bbox 10.12,10.88..1649.56,1039.04 µm），`eFPGA` @ `[150,30]`（987.16×984.64 µm），SRAM @ `[1237.16,30]`（376.48×446.24 µm）；左侧 150 µm 间隔用于配置逻辑（此前 30 µm 时配置 flop 过挤导致 `DPL-0036`）；
 - 50,538 实例：2 个 macro + 8,679 个标准单元（30,593.1 µm²，stdcell 利用率 0.056）+ 41,857 个 fill；总实例面积 1,626,030 µm²（利用率 0.694）；
@@ -316,7 +331,9 @@ set_false_path -from [get_ports {reset_n uart_rx gpio_in[*]}]
 - `rtl/asic/efpga_config_core.v` + wrappers：总线无关 `EXT_CONFIG` 核心（valid/ready 请求/响应，CTRL/STATUS/FRAME_ADDR/DATA/COMMIT/SYNC，auto sync/frame，abort，row/frame/word 计数，`fabric_resetn`，partial-write error）；wrapper 为 `efpga_config_mmio.v`（legacy eMIPS TISA，@ `0xFFEE1000`）、`efpga_config_axil.v`（AXI4-Lite slave，独立 AW/W 通道、单 outstanding、OKAY 响应）和 `efpga_config_wb.v`（Wishbone B4 classic，单周期 ACK，active-high `RST_I`）。
 - `rtl/asic/ext0_efpga_bridge.v`：extension0 子集桥（opcode 0x1E，funct[1:0] 选择操作；ACK/GR/PCLK 相位、RDREG1/2 读、REGWRITE1/RDREG1/WRDATA1 写、DNE/REGRDY/FULL/EMPTY/EXTNOP_MA 握手；memory/PC/exception/REWB 暂 tie-off）。
 - `Fabric/eFPGA_top_bridge.v` 从 `eFPGA_top.v` 派生：移除 3 个 BlockRAM，暴露原始 `RAM2FAB_D_I[95:0]` / `FAB2RAM_D_O[95:0]` / `A_O[47:0]` / `C_O[23:0]` RAM_IO 总线；`user_design/efpga_cfu_alu.v` + `coproc_wrapper` 把 4-op 32-bit CFU（add/xor/and/or）映射到 RAM_IO InPass/OutPass BEL。
-- `rtl/asic/fabulous/run_m3_sim.sh` PASS：`efpga_loader_tb`（legacy MMIO）、`efpga_loader_axil_tb`（AXI4-Lite）与 `efpga_loader_wb_tb`（Wishbone）分别经各自 wrapper 加载 160-frame seq4 bitstream 并 100 周期匹配 golden（含 CTRL/STATUS 回读、partial-strobe error 与 1,122 config word 计数检查）；`efpga_bridge_tb` 先经 loader 加载 CFU bitstream，再通过 extension0 桥执行 4 组操作（`0x12345678+0x9ABCDEF0=0xACF13568`、`0xBEC56310`、`0x88B01460`、`0x9ABCDEF8`）并检查写回寄存器。完整 eMIPS core 集成、8×8 stitch/top GDS、runtime PR 及 14×10 扩展仍待下一轮。
+- `rtl/asic/fabulous/run_m3_sim.sh` PASS：`efpga_loader_tb`（legacy MMIO）、`efpga_loader_axil_tb`（AXI4-Lite）与 `efpga_loader_wb_tb`（Wishbone）分别经各自 wrapper 加载 160-frame seq4 bitstream 并 100 周期匹配 golden（含 CTRL/STATUS 回读、partial-strobe error 与 1,122 config word 计数检查）；`efpga_bridge_tb` 先经 loader 加载 CFU bitstream，再通过 extension0 桥执行 4 组操作（`0x12345678+0x9ABCDEF0=0xACF13568`、`0xBEC56310`、`0x88B01460`、`0x9ABCDEF8`）并检查写回寄存器。
+- `rtl/asic/fabulous/run_gl_sim.sh` 新增：对 8×8 sky130A 硬化 views 生成 `force_block.vh`（12,232 net deposits + 564 flop Q deposits、48 flop tile instances）并运行 `seq4_counter` 门级仿真，4m03s PASS（100 周期 golden 匹配）。
+- 8×8 sky130A stitch/top 结果：`gen_macro stitch` 6m22s（62 tile macros、die 1971.56×1966.56 µm、core 3,812,820 µm²、macro 面积 3,745,580 µm²、13,023 nets、23,629 µm route wirelength、8 vias；route DRC 0、KLayout DRC 0、XOR 不同 0、LVS error/unmatched 0、antenna 0、flow errors 0、`eFPGA.gds` 17,210,260 B / `eFPGA.lef` 336,024 B / `eFPGA.nl.v` 1,126,332 B、`final_views` 约 63 MB、LEF 791 pins 覆盖 top 372 pins 无缺失）。`run_asic_top.py --work-dir build/fabulous_asic_top_8x8` 21m52.9s PASS 到 `Magic.StreamOut`（die 2640×2030 µm、eFPGA @[150,30]、3 SRAM @x=2221.56/y=30.0,496.235,962.47、4 macros + 13,237 stdcells + 65,704 fill、route DRC 0（111→19→3→0）、antenna 0、31 antenna diodes、468,994 µm wirelength、23,298 vias；mid-PnR STA setup ws +17.8486 ns / hold ws +0.0773741 ns / TNS 0；clock skew worst setup +0.604812 / hold -0.983037；62 max-slew、28 max-cap、1 max-fanout violations；power 7.67547 mW；`eFPGA_top.gds` 44,585,482 B、`final/` 约 186 MB）。限制：PSM 1,426,445 violations（VPWR 740,718 / VGND 685,727）+ 6 个 `PSM-0039` SRAM vdd/gnd unconnected pins，`ERROR_ON_PDN_VIOLATIONS=False` waiver；PDN-0110/DRT-0418/0419 警告；RCX/SPEF/IRDrop/`STAPostPNR` 仍关闭；eFPGA 无 liberty；顶层 DRC/XOR/LVS 未跑（只到 `Magic.StreamOut`）。完整 eMIPS core 集成、runtime PR 与 14×10 扩展仍待下一轮。
 
 ---
 
@@ -338,6 +355,11 @@ nextpnr-ecp5 --85k --package CABGA381 --speed 6 \
 # ASIC 环境（本机实测；先解代理/用 manual PDK）
 librelane --manual-pdk --pdk-root ~/.ciel -p sky130A \
   config.yaml config_fix.yaml --condensed --overwrite
+
+# 8×8 sky130A stitch / GL sim / top PnR-GDS（复现命令摘要）
+./rtl/asic/fabulous/run_gds.sh stitch
+./rtl/asic/fabulous/run_gl_sim.sh
+python3 rtl/asic/fabulous/run_asic_top.py --work-dir build/fabulous_asic_top_8x8
 
 # 检查本机 PDK/宏清单
 ls ~/.ciel/sky130A/libs.ref/ ~/.ciel/sky130A/libs.ref/sky130_sram_macros/{lef,lib,verilog}
